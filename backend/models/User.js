@@ -38,8 +38,6 @@ const userSchema = new mongoose.Schema(
     },
     googleId: {
       type: String,
-      sparse: true,
-      index: true,
     },
     hasPassword: {
       type: Boolean,
@@ -121,5 +119,13 @@ userSchema.methods.matchPassword = async function (enteredPassword) {
   if (!this.password) return false;
   return await bcrypt.compare(enteredPassword, this.password);
 };
+
+userSchema.index(
+  { googleId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { googleId: { $type: 'string' } },
+  }
+);
 
 module.exports = mongoose.model('User', userSchema);

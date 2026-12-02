@@ -307,7 +307,13 @@ exports.googleLogin = async (req, res, next) => {
     }
 
     const email = payload.email.trim().toLowerCase();
-    const googleId = String(payload.sub);
+    const googleId = String(payload.sub || '').trim();
+    if (!googleId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Google Sign-In token validation failed.',
+      });
+    }
     const name = (payload.name || email.split('@')[0] || 'NestWealth User').trim().slice(0, 60);
     const picture = payload.picture || '';
 
@@ -327,34 +333,95 @@ exports.googleLogin = async (req, res, next) => {
         await user.save();
       }
     } else {
-      // 2. Safety check: do NOT auto-link an existing email/password account solely by email
+      // 2. Look up existing account by verified normalized email and securely link Google identity
       const existingByEmail = await User.findOne({ email });
       if (existingByEmail) {
-        return res.status(409).json({
-          success: false,
-          message:
-            'An account with this email already exists using email and password. Please sign in with your password instead.',
-        });
-      }
+        if (existingByEmail.status === 'Inactive') {
+          return res.status(403).json({
+            success: false,
+            message: 'Your account has been deactivated. Please contact administrator.',
+          });
+        }
 
-      // 3. Create new Google user; STRICTLY enforce role: 'user'
-      user = await User.create({
-        name,
-        email,
-        googleId,
-        authProvider: 'google',
-        hasPassword: false,
-        avatar: picture,
-        role: 'user',
-        status: 'Active',
-        currency: 'INR',
-        preferences: {
-          currency: 'INR',
-          emailNotifications: true,
-          weeklyDigest: true,
-          budgetAlerts: true,
-        },
-      });
+        if (existingByEmail.googleId && existingByEmail.googleId !== googleId) {
+          return res.status(409).json({
+            success: false,
+            message: 'This account is already linked to a different Google account.',
+          });
+        }
+
+        const updateFields = { googleId };
+        if (!existingByEmail.avatar && picture) {
+          updateFields.avatar = picture;
+        }
+
+        try {
+          user = await User.findOneAndUpdate(
+            {
+              _id: existingByEmail._id,
+              $or: [{ googleId: { $exists: false } }, { googleId: null }, { googleId }],
+            },
+            { $set: updateFields },
+            { new: true }
+          );
+        } catch (err) {
+          if (err && err.code === 11000) {
+            return res.status(409).json({
+              success: false,
+              message: 'This Google identity is already linked to another account.',
+            });
+          }
+          throw err;
+        }
+
+        if (!user) {
+          return res.status(409).json({
+            success: false,
+            message: 'This account is already linked to a different Google account.',
+          });
+        }
+      } else {
+        // 3. Create new Google user; STRICTLY enforce role: 'user'
+        try {
+          user = await User.create({
+            name,
+            email,
+            googleId,
+            authProvider: 'google',
+            hasPassword: false,
+            avatar: picture,
+            role: 'user',
+            status: 'Active',
+            currency: 'INR',
+            preferences: {
+              currency: 'INR',
+              emailNotifications: true,
+              weeklyDigest: true,
+              budgetAlerts: true,
+            },
+          });
+        } catch (err) {
+          if (err && err.code === 11000) {
+            const existingGoogleUser = await User.findOne({ googleId });
+            if (existingGoogleUser) {
+              if (existingGoogleUser.status === 'Inactive') {
+                return res.status(403).json({
+                  success: false,
+                  message: 'Your account has been deactivated. Please contact administrator.',
+                });
+              }
+              user = existingGoogleUser;
+            } else {
+              return res.status(409).json({
+                success: false,
+                message: 'Google account conflict detected. Please try signing in again.',
+              });
+            }
+          } else {
+            throw err;
+          }
+        }
+      }
     }
 
     const token = generateToken(user._id, Boolean(rememberMe));
