@@ -55,7 +55,15 @@ const notificationSchema = new mongoose.Schema(
     },
     sourceType: {
       type: String,
-      enum: ['daily_task', 'monthly_goal', 'weekly_milestone', null],
+      enum: [
+        'daily_task',
+        'monthly_goal',
+        'weekly_milestone',
+        'savings_goal',
+        'budget',
+        'transaction',
+        null,
+      ],
       default: null,
     },
     sourceId: {

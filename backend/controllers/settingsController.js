@@ -7,9 +7,20 @@ const Feedback = require('../models/Feedback');
 const PlannerTask = require('../models/PlannerTask');
 const MonthlyGoal = require('../models/MonthlyGoal');
 const WeeklyMilestone = require('../models/WeeklyMilestone');
+const Notification = require('../models/Notification');
+const PushSubscription = require('../models/PushSubscription');
 const { sanitizeUser } = require('../utils/sanitizeUser');
 
 const SUPPORTED_CURRENCIES = ['INR', 'USD', 'EUR', 'GBP'];
+const BOOLEAN_PREFERENCE_KEYS = [
+  'emailNotifications',
+  'weeklyDigest',
+  'budgetAlerts',
+  'pushPlannerReminders',
+  'pushSavingsGoals',
+  'pushBudgetAlerts',
+  'pushTransactions',
+];
 
 const isValidAvatarUrl = (value) => {
   if (value === '') return true;
@@ -85,19 +96,6 @@ exports.updateProfile = async (req, res, next) => {
 exports.updatePreferences = async (req, res, next) => {
   try {
     const currency = req.body.currency || req.body.preferences?.currency;
-    const emailNotifications =
-      req.body.preferences?.emailNotifications !== undefined
-        ? req.body.preferences.emailNotifications
-        : req.body.emailNotifications;
-    const weeklyDigest =
-      req.body.preferences?.weeklyDigest !== undefined
-        ? req.body.preferences.weeklyDigest
-        : req.body.weeklyDigest;
-    const budgetAlerts =
-      req.body.preferences?.budgetAlerts !== undefined
-        ? req.body.preferences.budgetAlerts
-        : req.body.budgetAlerts;
-
     const user = await User.findById(req.user.id);
 
     if (!user) {
@@ -119,16 +117,12 @@ exports.updatePreferences = async (req, res, next) => {
       user.preferences.currency = currency;
     }
 
-    if (emailNotifications !== undefined) {
-      user.preferences.emailNotifications = Boolean(emailNotifications);
-    }
-
-    if (weeklyDigest !== undefined) {
-      user.preferences.weeklyDigest = Boolean(weeklyDigest);
-    }
-
-    if (budgetAlerts !== undefined) {
-      user.preferences.budgetAlerts = Boolean(budgetAlerts);
+    for (const key of BOOLEAN_PREFERENCE_KEYS) {
+      const incoming =
+        req.body.preferences?.[key] !== undefined ? req.body.preferences[key] : req.body[key];
+      if (incoming !== undefined) {
+        user.preferences[key] = Boolean(incoming);
+      }
     }
 
     await user.save();
@@ -259,6 +253,8 @@ exports.deleteAccount = async (req, res, next) => {
       PlannerTask.deleteMany({ user: user._id }),
       MonthlyGoal.deleteMany({ user: user._id }),
       WeeklyMilestone.deleteMany({ user: user._id }),
+      Notification.deleteMany({ userId: user._id }),
+      PushSubscription.deleteMany({ userId: user._id }),
     ]);
 
     await user.deleteOne();

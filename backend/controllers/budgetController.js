@@ -1,5 +1,6 @@
 const Budget = require('../models/Budget');
 const Transaction = require('../models/Transaction');
+const { evaluateBudgetAlerts } = require('../services/budgetAlertService');
 
 // @desc    Get monthly budgets with live spending progress
 // @route   GET /api/budgets?month=10&year=2026
@@ -91,6 +92,8 @@ exports.createOrUpdateBudget = async (req, res, next) => {
       },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     );
+
+    await evaluateBudgetAlerts({ userId: req.user.id, budget });
 
     res.status(201).json({
       success: true,

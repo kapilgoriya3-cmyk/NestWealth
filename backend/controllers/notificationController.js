@@ -1,6 +1,12 @@
 const mongoose = require('mongoose');
 const Notification = require('../models/Notification');
 const { NOTIFICATION_TYPES } = require('../models/Notification');
+const PushSubscription = require('../models/PushSubscription');
+const {
+  isPushConfigured,
+  getPublicVapidKey,
+  sendPushToUser,
+} = require('../services/pushService');
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 15;
@@ -203,6 +209,309 @@ exports.deleteNotification = async (req, res, next) => {
       success: true,
       message: 'Notification deleted.',
       unreadCount,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const sanitizePushSubscription = (sub) => ({
+  _id: sub._id,
+  userAgent: sub.userAgent || '',
+  isActive: Boolean(sub.isActive),
+  lastSuccessAt: sub.lastSuccessAt || null,
+  createdAt: sub.createdAt || null,
+  updatedAt: sub.updatedAt || null,
+});
+
+const validatePushSubscriptionPayload = (body, headerUserAgent = '') => {
+  const source =
+    body && typeof body === 'object' && body.subscription && typeof body.subscription === 'object'
+      ? body.subscription
+      : body;
+
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return { error: 'A valid push subscription object is required.' };
+  }
+
+  const rawEndpoint = typeof source.endpoint === 'string' ? source.endpoint.trim() : '';
+  if (!rawEndpoint || rawEndpoint.length > 2000 || /\s/.test(rawEndpoint)) {
+    return { error: 'A valid push subscription endpoint URL is required.' };
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawEndpoint);
+  } catch {
+    return { error: 'Push subscription endpoint must be a valid URL.' };
+  }
+
+  if (parsedUrl.protocol !== 'https:') {
+    return { error: 'Push subscription endpoint must use HTTPS.' };
+  }
+
+  const keys = source.keys;
+  if (!keys || typeof keys !== 'object' || Array.isArray(keys)) {
+    return { error: 'Push subscription encryption keys are required.' };
+  }
+
+  const p256dh = typeof keys.p256dh === 'string' ? keys.p256dh.trim() : '';
+  const auth = typeof keys.auth === 'string' ? keys.auth.trim() : '';
+
+  if (!p256dh || p256dh.length < 16 || p256dh.length > 512 || /\s/.test(p256dh)) {
+    return { error: 'Valid push subscription p256dh key is required.' };
+  }
+
+  if (!auth || auth.length < 8 || auth.length > 256 || /\s/.test(auth)) {
+    return { error: 'Valid push subscription auth key is required.' };
+  }
+
+  const rawAgent =
+    typeof body?.userAgent === 'string'
+      ? body.userAgent
+      : typeof source.userAgent === 'string'
+        ? source.userAgent
+        : headerUserAgent;
+
+  return {
+    endpoint: rawEndpoint,
+    keys: { p256dh, auth },
+    userAgent: String(rawAgent || '').trim().slice(0, 500),
+  };
+};
+
+// @desc    Get public VAPID key for Web Push subscription
+// @route   GET /api/notifications/push/vapid-public-key
+// @access  Private
+exports.getVapidPublicKey = async (req, res, next) => {
+  try {
+    const publicKey = getPublicVapidKey();
+    if (!publicKey) {
+      return res.status(503).json({
+        success: false,
+        configured: false,
+        message: 'Web Push notifications are not configured on the server.',
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      configured: true,
+      publicKey,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Register or update a Web Push subscription for the authenticated user
+// @route   POST /api/notifications/push/subscribe
+// @access  Private
+exports.subscribePush = async (req, res, next) => {
+  try {
+    const parsed = validatePushSubscriptionPayload(req.body, req.headers['user-agent']);
+    if (parsed.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsed.error,
+      });
+    }
+
+    const userId = req.user.id;
+    const existing = await PushSubscription.findOne({ endpoint: parsed.endpoint });
+
+    if (existing) {
+      if (String(existing.userId) !== String(userId)) {
+        return res.status(409).json({
+          success: false,
+          message: 'This push subscription endpoint is already registered.',
+        });
+      }
+
+      existing.keys = parsed.keys;
+      if (parsed.userAgent) {
+        existing.userAgent = parsed.userAgent;
+      }
+      existing.isActive = true;
+      existing.failureCount = 0;
+      await existing.save();
+
+      return res.status(200).json({
+        success: true,
+        message: 'Push subscription updated.',
+        data: sanitizePushSubscription(existing),
+      });
+    }
+
+    const created = await PushSubscription.create({
+      userId,
+      endpoint: parsed.endpoint,
+      keys: parsed.keys,
+      userAgent: parsed.userAgent,
+      isActive: true,
+      failureCount: 0,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Push subscription registered.',
+      data: sanitizePushSubscription(created),
+    });
+  } catch (error) {
+    if (error && error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'This push subscription endpoint is already registered.',
+      });
+    }
+    next(error);
+  }
+};
+
+// @desc    Unsubscribe the authenticated user's device from Web Push notifications
+// @route   DELETE /api/notifications/push/unsubscribe
+// @access  Private
+exports.unsubscribePush = async (req, res, next) => {
+  try {
+    const rawEndpoint =
+      typeof req.body?.endpoint === 'string'
+        ? req.body.endpoint.trim()
+        : typeof req.query?.endpoint === 'string'
+          ? req.query.endpoint.trim()
+          : '';
+
+    if (!rawEndpoint) {
+      return res.status(400).json({
+        success: false,
+        message: 'Subscription endpoint is required to unsubscribe.',
+      });
+    }
+
+    const subscription = await PushSubscription.findOne({ endpoint: rawEndpoint });
+    if (!subscription) {
+      return res.status(404).json({
+        success: false,
+        message: 'Push subscription not found.',
+      });
+    }
+
+    if (String(subscription.userId) !== String(req.user.id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Not authorized to remove this push subscription.',
+      });
+    }
+
+    await PushSubscription.deleteOne({ _id: subscription._id, userId: req.user.id });
+
+    res.status(200).json({
+      success: true,
+      message: 'Device unsubscribed from push notifications.',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Get Web Push subscription status for the authenticated user
+// @route   GET /api/notifications/push/status
+// @access  Private
+exports.getPushStatus = async (req, res, next) => {
+  try {
+    const configured = isPushConfigured();
+    const subscriptions = await PushSubscription.find({
+      userId: req.user.id,
+      isActive: true,
+    });
+
+    const devices = [...(subscriptions || [])]
+      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+      .map(sanitizePushSubscription);
+
+    res.status(200).json({
+      success: true,
+      configured,
+      subscribed: devices.length > 0,
+      deviceCount: devices.length,
+      devices,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Send a test Web Push notification to all active devices of the authenticated user
+// @route   POST /api/notifications/push/test
+// @access  Private
+exports.sendTestPush = async (req, res, next) => {
+  try {
+    if (!isPushConfigured()) {
+      return res.status(503).json({
+        success: false,
+        message: 'Web Push notifications are not configured on the server.',
+      });
+    }
+
+    const { title, body, message, actionUrl } = req.body || {};
+
+    let resolvedTitle = 'NestWealth Push Test';
+    if (title !== undefined) {
+      if (typeof title !== 'string' || !title.trim() || title.trim().length > 100) {
+        return res.status(400).json({
+          success: false,
+          message: 'Test notification title must be a non-empty string up to 100 characters.',
+        });
+      }
+      resolvedTitle = title.trim();
+    }
+
+    const rawBody = body !== undefined ? body : message;
+    let resolvedBody = 'Web Push notifications are working on your device.';
+    if (rawBody !== undefined) {
+      if (typeof rawBody !== 'string' || !rawBody.trim() || rawBody.trim().length > 300) {
+        return res.status(400).json({
+          success: false,
+          message: 'Test notification body must be a non-empty string up to 300 characters.',
+        });
+      }
+      resolvedBody = rawBody.trim();
+    }
+
+    let resolvedActionUrl = '/notifications';
+    if (actionUrl !== undefined) {
+      if (
+        typeof actionUrl !== 'string' ||
+        !actionUrl.trim().startsWith('/') ||
+        actionUrl.trim().startsWith('//') ||
+        actionUrl.trim().length > 300
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'actionUrl must be a valid relative application path.',
+        });
+      }
+      resolvedActionUrl = actionUrl.trim();
+    }
+
+    const delivery = await sendPushToUser(req.user.id, {
+      title: resolvedTitle,
+      body: resolvedBody,
+      actionUrl: resolvedActionUrl,
+      tag: 'nestwealth-push-test',
+      type: 'system',
+    });
+
+    if (delivery.totalDevices === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No active push subscriptions found for your account.',
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Test push notification sent.',
+      delivery,
     });
   } catch (error) {
     next(error);

@@ -1,5 +1,62 @@
 const SavingsGoal = require('../models/SavingsGoal');
 const Transaction = require('../models/Transaction');
+const { dispatchUserNotification } = require('../services/notificationDispatcher');
+
+const evaluateSavingsMilestoneNotification = async ({
+  goal,
+  prevSavedAmount,
+  prevTargetAmount,
+  wasCompleted,
+}) => {
+  try {
+    const target = Number(goal.targetAmount);
+    const saved = Number(goal.savedAmount);
+    if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(saved)) {
+      return;
+    }
+
+    const prevPct =
+      Number(prevTargetAmount) > 0
+        ? Math.floor((Number(prevSavedAmount) / Number(prevTargetAmount)) * 100)
+        : 0;
+    const nextPct = Math.floor((saved / target) * 100);
+    const isNowCompleted = Boolean(goal.isCompleted) || nextPct >= 100;
+
+    let title = '';
+    let message = '';
+    let dedupeKey = '';
+
+    if (isNowCompleted && !wasCompleted) {
+      title = `Savings Goal Completed: ${goal.name}`;
+      message = `Congratulations! You reached 100% of your "${goal.name}" savings goal.`;
+      dedupeKey = `savings:${goal._id}:completed`;
+    } else if (!isNowCompleted && prevPct < 75 && nextPct >= 75) {
+      title = `Savings Milestone (75%): ${goal.name}`;
+      message = `Great progress! Your "${goal.name}" savings goal has reached ${nextPct}%.`;
+      dedupeKey = `savings:${goal._id}:milestone:75`;
+    } else if (!isNowCompleted && prevPct < 50 && nextPct >= 50) {
+      title = `Savings Milestone (50%): ${goal.name}`;
+      message = `Halfway there! Your "${goal.name}" savings goal has reached ${nextPct}%.`;
+      dedupeKey = `savings:${goal._id}:milestone:50`;
+    } else {
+      return;
+    }
+
+    await dispatchUserNotification({
+      userId: goal.user,
+      title,
+      message,
+      type: 'savings',
+      actionUrl: '/goals',
+      sourceType: 'savings_goal',
+      sourceId: goal._id,
+      dedupeKey,
+      preferenceKey: 'pushSavingsGoals',
+    });
+  } catch (err) {
+    console.warn('Savings milestone notification warning:', err.message);
+  }
+};
 
 const ICON_MAP = {
   shield: '🛡️',
@@ -96,6 +153,10 @@ exports.updateGoal = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Not authorized.' });
     }
 
+    const prevSavedAmount = goal.savedAmount;
+    const prevTargetAmount = goal.targetAmount;
+    const wasCompleted = Boolean(goal.isCompleted);
+
     const { name, targetAmount, savedAmount, targetDate, icon, iconType, category, isCompleted } = req.body;
 
     if (name && name.trim()) goal.name = name.trim();
@@ -135,6 +196,13 @@ exports.updateGoal = async (req, res, next) => {
 
     await goal.save();
 
+    await evaluateSavingsMilestoneNotification({
+      goal,
+      prevSavedAmount,
+      prevTargetAmount,
+      wasCompleted,
+    });
+
     res.status(200).json({
       success: true,
       data: goal,
@@ -170,6 +238,10 @@ exports.addMoneyToGoal = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Not authorized.' });
     }
 
+    const prevSavedAmount = goal.savedAmount;
+    const prevTargetAmount = goal.targetAmount;
+    const wasCompleted = Boolean(goal.isCompleted);
+
     goal.savedAmount += addedAmount;
     goal.isCompleted = goal.savedAmount >= goal.targetAmount;
 
@@ -187,6 +259,13 @@ exports.addMoneyToGoal = async (req, res, next) => {
         notes: `Transferred to savings goal "${goal.name}"`,
       });
     }
+
+    await evaluateSavingsMilestoneNotification({
+      goal,
+      prevSavedAmount,
+      prevTargetAmount,
+      wasCompleted,
+    });
 
     res.status(200).json({
       success: true,

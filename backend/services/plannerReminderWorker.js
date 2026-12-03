@@ -1,8 +1,8 @@
 const PlannerTask = require('../models/PlannerTask');
 const MonthlyGoal = require('../models/MonthlyGoal');
 const WeeklyMilestone = require('../models/WeeklyMilestone');
-const Notification = require('../models/Notification');
 const { isDBConnected } = require('../config/db');
+const { dispatchUserNotification } = require('./notificationDispatcher');
 
 const DEFAULT_POLL_INTERVAL_MS = 30 * 1000;
 const PROCESSING_LOCK_MS = 2 * 60 * 1000;
@@ -136,15 +136,17 @@ const processEntityBatch = async ({
       }
 
       const payload = buildPayload(claimed, check.meta);
-      try {
-        await Notification.create(payload);
+      const dispatchResult = await dispatchUserNotification({
+        ...payload,
+        preferenceKey: 'pushPlannerReminders',
+      });
+
+      if (dispatchResult.deduplicated) {
+        duplicatesSkipped += 1;
+      } else if (dispatchResult.dbError) {
+        throw dispatchResult.dbError;
+      } else if (dispatchResult.created) {
         created += 1;
-      } catch (err) {
-        if (err && err.code === 11000) {
-          duplicatesSkipped += 1;
-        } else {
-          throw err;
-        }
       }
 
       await Model.updateOne(

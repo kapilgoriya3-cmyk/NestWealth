@@ -1,5 +1,11 @@
 const Transaction = require('../models/Transaction');
 const { escapeRegex } = require('../utils/regex');
+const {
+  dispatchUserNotification,
+  formatNotificationCurrency,
+  loadUserForNotification,
+} = require('../services/notificationDispatcher');
+const { evaluateBudgetAlerts } = require('../services/budgetAlertService');
 
 const buildTransactionQuery = (userId, { type, category, startDate, endDate, search }) => {
   const query = { user: userId };
@@ -203,6 +209,45 @@ exports.createTransaction = async (req, res, next) => {
       notes: notes ? notes.trim() : '',
     });
 
+    try {
+      const preloadedUser = await loadUserForNotification(req.user.id);
+      const formattedAmount = formatNotificationCurrency(
+        transaction.amount,
+        preloadedUser?.currency || 'INR'
+      );
+      const isIncome = normalizedType === 'income';
+      const title = isIncome
+        ? `Income Recorded: ${transaction.source}`
+        : `Expense Recorded: ${transaction.source}`;
+      const message = isIncome
+        ? `Added ${formattedAmount} to ${transaction.category} income.`
+        : `Spent ${formattedAmount} in ${transaction.category}.`;
+
+      await dispatchUserNotification({
+        userId: req.user.id,
+        title,
+        message,
+        type: 'transactions',
+        actionUrl: '/transactions',
+        sourceType: 'transaction',
+        sourceId: transaction._id,
+        dedupeKey: `transaction:${transaction._id}:created`,
+        preferenceKey: 'pushTransactions',
+        preloadedUser,
+      });
+
+      if (normalizedType === 'expense') {
+        await evaluateBudgetAlerts({
+          userId: req.user.id,
+          category: transaction.category,
+          date: transaction.date,
+          preloadedUser,
+        });
+      }
+    } catch (notifyErr) {
+      console.warn('Transaction notification warning:', notifyErr.message);
+    }
+
     res.status(201).json({
       success: true,
       data: transaction,
@@ -230,6 +275,11 @@ exports.updateTransaction = async (req, res, next) => {
         message: 'Not authorized to modify this transaction.',
       });
     }
+
+    const prevType = transaction.type;
+    const prevCategory = transaction.category;
+    const prevAmount = transaction.amount;
+    const prevDateTime = transaction.date ? new Date(transaction.date).getTime() : 0;
 
     const { type, source, category, amount, date, notes } = req.body;
 
@@ -262,6 +312,27 @@ exports.updateTransaction = async (req, res, next) => {
     if (notes !== undefined) transaction.notes = notes.trim();
 
     await transaction.save();
+
+    const nextDateTime = transaction.date ? new Date(transaction.date).getTime() : 0;
+    const expenseRelevantChange =
+      transaction.type === 'expense' &&
+      (prevType !== transaction.type ||
+        String(prevCategory || '').trim().toLowerCase() !==
+          String(transaction.category || '').trim().toLowerCase() ||
+        prevAmount !== transaction.amount ||
+        prevDateTime !== nextDateTime);
+
+    if (expenseRelevantChange) {
+      try {
+        await evaluateBudgetAlerts({
+          userId: req.user.id,
+          category: transaction.category,
+          date: transaction.date,
+        });
+      } catch (notifyErr) {
+        console.warn('Transaction update budget alert warning:', notifyErr.message);
+      }
+    }
 
     res.status(200).json({
       success: true,

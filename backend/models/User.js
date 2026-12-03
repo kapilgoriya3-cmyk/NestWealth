@@ -83,6 +83,22 @@ const userSchema = new mongoose.Schema(
         type: Boolean,
         default: true,
       },
+      pushPlannerReminders: {
+        type: Boolean,
+        default: true,
+      },
+      pushSavingsGoals: {
+        type: Boolean,
+        default: true,
+      },
+      pushBudgetAlerts: {
+        type: Boolean,
+        default: true,
+      },
+      pushTransactions: {
+        type: Boolean,
+        default: true,
+      },
       timezone: {
         type: String,
         trim: true,
