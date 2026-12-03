@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#102A3D" />
+    <title>Offline – NestWealth</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background-color: #F4F7FB;
+        color: #172B4D;
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .card {
+        width: 100%;
+        max-width: 420px;
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 14px;
+        padding: 32px 24px;
+        text-align: center;
+        box-shadow: 0 8px 28px rgba(16, 42, 61, 0.08);
+      }
+      .logo-badge {
+        width: 64px;
+        height: 64px;
+        border-radius: 16px;
+        background-color: #102A3D;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 18px;
+      }
+      .logo-inner {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        background-color: #10B981;
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        gap: 4px;
+        padding: 8px;
+      }
+      .bar {
+        width: 6px;
+        border-radius: 2px;
+        background: #FFFFFF;
+      }
+      .bar-1 { height: 10px; }
+      .bar-2 { height: 16px; }
+      .bar-3 { height: 22px; }
+      .pill {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background-color: #FFF4DF;
+        color: #B77B13;
+        font-size: 11.5px;
+        font-weight: 700;
+        margin-bottom: 12px;
+      }
+      h1 {
+        font-size: 20px;
+        font-weight: 800;
+        color: #102A3D;
+        margin-bottom: 8px;
+      }
+      p {
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: #64748B;
+        margin-bottom: 22px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        padding: 11px 18px;
+        border: none;
+        border-radius: 8px;
+        background-color: #10B981;
+        color: #FFFFFF;
+        font-size: 13.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .btn:hover {
+        background-color: #0DA774;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="logo-badge" aria-hidden="true">
+        <div class="logo-inner">
+          <span class="bar bar-1"></span>
+          <span class="bar bar-2"></span>
+          <span class="bar bar-3"></span>
+        </div>
+      </div>
+      <div><span class="pill">Offline Mode</span></div>
+      <h1>You&apos;re currently offline</h1>
+      <p>
+        NestWealth could not reach the server. Check your mobile data or Wi-Fi connection, then try again to sync your financial records safely.
+      </p>
+      <button type="button" class="btn" onclick="window.location.reload()">Retry Connection</button>
+    </main>
+  </body>
+</html>
+

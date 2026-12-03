@@ -5,6 +5,7 @@ import {
   getStoredUser,
   clearStoredAuth,
 } from '../services/api';
+import { resolveSessionRefreshFailure } from '../utils/authSession';
 
 const AuthContext = createContext();
 
@@ -26,6 +27,8 @@ const persistAuth = (token, user, rememberMe = true) => {
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(() => getStoredUser());
   const [token, setToken] = useState(() => getStoredToken());
+  const [sessionValidated, setSessionValidated] = useState(false);
+  const [offlineAuthPending, setOfflineAuthPending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState(null);
 
@@ -34,6 +37,8 @@ export const AuthProvider = ({ children }) => {
     if (!storedToken) {
       setUser(null);
       setToken(null);
+      setSessionValidated(false);
+      setOfflineAuthPending(false);
       setLoading(false);
       return;
     }
@@ -42,6 +47,9 @@ export const AuthProvider = ({ children }) => {
       const res = await authAPI.getMe();
       if (res.data && res.data.user) {
         setUser(res.data.user);
+        setToken(storedToken);
+        setSessionValidated(true);
+        setOfflineAuthPending(false);
         const targetStorage = localStorage.getItem('nestwealth_token')
           ? localStorage
           : sessionStorage;
@@ -49,9 +57,14 @@ export const AuthProvider = ({ children }) => {
       }
     } catch (err) {
       console.warn('Session verification failed:', err.message);
-      clearStoredAuth();
-      setUser(null);
-      setToken(null);
+      const outcome = resolveSessionRefreshFailure(err);
+      if (outcome.shouldClearStoredAuth) {
+        clearStoredAuth();
+        setUser(null);
+        setToken(null);
+      }
+      setSessionValidated(outcome.sessionValidated);
+      setOfflineAuthPending(outcome.offlineAuthPending);
     } finally {
       setLoading(false);
     }
@@ -64,11 +77,21 @@ export const AuthProvider = ({ children }) => {
       clearStoredAuth();
       setUser(null);
       setToken(null);
+      setSessionValidated(false);
+      setOfflineAuthPending(false);
+    };
+
+    const handleOnline = () => {
+      if (getStoredToken()) {
+        refreshUser();
+      }
     };
 
     window.addEventListener('nestwealth:unauthorized', handleUnauthorized);
+    window.addEventListener('online', handleOnline);
     return () => {
       window.removeEventListener('nestwealth:unauthorized', handleUnauthorized);
+      window.removeEventListener('online', handleOnline);
     };
   }, [refreshUser]);
 
@@ -80,6 +103,8 @@ export const AuthProvider = ({ children }) => {
 
       setToken(receivedToken);
       setUser(receivedUser);
+      setSessionValidated(true);
+      setOfflineAuthPending(false);
       persistAuth(receivedToken, receivedUser, rememberMe);
       return { success: true, user: receivedUser };
     } catch (err) {
@@ -97,6 +122,8 @@ export const AuthProvider = ({ children }) => {
 
       setToken(receivedToken);
       setUser(receivedUser);
+      setSessionValidated(true);
+      setOfflineAuthPending(false);
       persistAuth(receivedToken, receivedUser, true);
       return { success: true, user: receivedUser };
     } catch (err) {
@@ -114,6 +141,8 @@ export const AuthProvider = ({ children }) => {
 
       setToken(receivedToken);
       setUser(receivedUser);
+      setSessionValidated(true);
+      setOfflineAuthPending(false);
       persistAuth(receivedToken, receivedUser, rememberMe);
       return { success: true, user: receivedUser };
     } catch (err) {
@@ -126,6 +155,8 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     setToken(null);
     setUser(null);
+    setSessionValidated(false);
+    setOfflineAuthPending(false);
     clearStoredAuth();
   };
 
@@ -146,7 +177,8 @@ export const AuthProvider = ({ children }) => {
         user,
         token,
         currency: user?.currency || 'INR',
-        isAuthenticated: !!user && !!token,
+        isAuthenticated: !!user && !!token && sessionValidated,
+        offlineAuthPending,
         isAdmin: user?.role === 'admin',
         loading,
         authError,

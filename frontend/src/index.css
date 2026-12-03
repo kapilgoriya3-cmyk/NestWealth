@@ -2635,3 +2635,54 @@ input:checked + .slider:before {
   height: 15px;
   accent-color: var(--primary-green);
 }
+
+/* ========================================================
+   PWA OFFLINE BANNER & SESSION RECOVERY STATES
+   ======================================================== */
+.offline-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-sm);
+  background-color: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.offline-session-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--main-bg);
+  padding: 20px;
+}
+
+.offline-fallback-card {
+  max-width: 420px;
+  width: 100%;
+  margin: 0 auto;
+  text-align: center;
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.offline-fallback-card h3 {
+  font-size: 17px;
+  font-weight: 750;
+  color: var(--primary-dark);
+}
+
+.offline-fallback-card p {
+  font-size: 13px;
+  color: var(--secondary-text);
+  line-height: 1.5;
+}

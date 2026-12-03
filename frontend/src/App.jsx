@@ -1,5 +1,6 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useState, useEffect, Component } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import { WifiOff, RefreshCw } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
 import { ToastProvider } from './components/Common/Toast';
@@ -22,8 +23,63 @@ const Notifications = lazy(() => import('./pages/Notifications'));
 const AdminPanel = lazy(() => import('./pages/AdminPanel'));
 const Settings = lazy(() => import('./pages/Settings'));
 
+class RouteErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="card-panel offline-fallback-card">
+          <WifiOff size={28} color="#D97706" />
+          <h3>Unable to load this page</h3>
+          <p>
+            You may be offline or an updated version of NestWealth was deployed. Retry once connected.
+          </p>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => window.location.reload()}
+          >
+            <RefreshCw size={15} />
+            <span>Reload Page</span>
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const useOnlineStatus = () => {
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  return isOnline;
+};
+
 const AppLayout = () => {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, offlineAuthPending, loading, refreshUser, logout } = useAuth();
+  const isOnline = useOnlineStatus();
+  const [retrying, setRetrying] = useState(false);
 
   if (loading) {
     return (
@@ -41,6 +97,46 @@ const AppLayout = () => {
     );
   }
 
+  if (!isAuthenticated && offlineAuthPending) {
+    const handleRetry = async () => {
+      setRetrying(true);
+      await refreshUser();
+      setRetrying(false);
+    };
+
+    return (
+      <div className="offline-session-screen">
+        <div className="card-panel offline-fallback-card">
+          <WifiOff size={32} color="#10B981" />
+          <h3>Connection Unavailable</h3>
+          <p>
+            Your saved session is preserved safely, but NestWealth needs an internet connection to verify your account before loading financial data.
+          </p>
+          <div style={{ display: 'flex', gap: '10px', width: '100%', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ flex: 1, justifyContent: 'center' }}
+              onClick={handleRetry}
+              disabled={retrying}
+            >
+              <RefreshCw size={15} />
+              <span>{retrying ? 'Checking...' : 'Retry Connection'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ flex: 1, justifyContent: 'center' }}
+              onClick={logout}
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
@@ -50,10 +146,20 @@ const AppLayout = () => {
       <Sidebar />
       <div className="main-content">
         <Navbar />
+        {!isOnline && (
+          <div className="offline-banner" role="status">
+            <WifiOff size={15} />
+            <span>
+              You are offline. Financial changes and notifications require an active connection.
+            </span>
+          </div>
+        )}
         <main>
-          <Suspense fallback={<LoadingSpinner text="Loading page..." />}>
-            <Outlet />
-          </Suspense>
+          <RouteErrorBoundary>
+            <Suspense fallback={<LoadingSpinner text="Loading page..." />}>
+              <Outlet />
+            </Suspense>
+          </RouteErrorBoundary>
         </main>
       </div>
       <MobileNav />
