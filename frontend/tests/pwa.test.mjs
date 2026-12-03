@@ -4,7 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { isExplicitAuthFailure, resolveSessionRefreshFailure } from '../src/utils/authSession.js';
+import {
+  isExplicitAuthFailure,
+  isStandalonePWA,
+  resolveSessionRefreshFailure,
+  shouldPersistSessionLocally,
+} from '../src/utils/authSession.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendDir = path.resolve(__dirname, '..');
@@ -223,5 +228,72 @@ test('Auth session refresh preserves stored tokens on network errors while clear
     sessionValidated: false,
     offlineAuthPending: false,
   });
+});
+
+test('Session persistence defaults to localStorage on normal login and standalone PWA across restarts', async () => {
+  // 1. Login.jsx defaults rememberMe to true so standard email & Google logins persist
+  const loginSource = fs.readFileSync(path.join(frontendDir, 'src', 'pages', 'Login.jsx'), 'utf8');
+  assert.match(loginSource, /const \[rememberMe, setRememberMe\] = useState\(true\);/);
+
+  // 2. Standalone PWA always uses localStorage even if rememberMe is false
+  const desktopWin = {
+    matchMedia: () => ({ matches: false }),
+    navigator: { standalone: false },
+  };
+  const androidPwaWin = {
+    matchMedia: (q) => ({ matches: q === '(display-mode: standalone)' }),
+    navigator: { standalone: false },
+  };
+  const iosPwaWin = {
+    matchMedia: () => ({ matches: false }),
+    navigator: { standalone: true },
+  };
+
+  assert.equal(isStandalonePWA(desktopWin), false);
+  assert.equal(isStandalonePWA(androidPwaWin), true);
+  assert.equal(isStandalonePWA(iosPwaWin), true);
+
+  assert.equal(shouldPersistSessionLocally(true, desktopWin), true);
+  assert.equal(shouldPersistSessionLocally(false, desktopWin), false);
+  assert.equal(shouldPersistSessionLocally(false, androidPwaWin), true);
+  assert.equal(shouldPersistSessionLocally(false, iosPwaWin), true);
+
+  // 3. Stored token in localStorage survives clearing sessionStorage (PWA close/swipe/reboot)
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k),
+      clear: () => map.clear(),
+    };
+  };
+
+  globalThis.localStorage = makeStorage();
+  globalThis.sessionStorage = makeStorage();
+  globalThis.window = {
+    location: { pathname: '/' },
+    dispatchEvent: () => {},
+  };
+
+  const api = await import('../src/services/api.js');
+  localStorage.setItem('nestwealth_token', 'jwt-persist-123');
+  localStorage.setItem('nestwealth_user', JSON.stringify({ _id: 'u1', email: 'test@example.com' }));
+
+  // Simulate Android closing / swiping away PWA (sessionStorage is wiped)
+  sessionStorage.clear();
+
+  assert.equal(api.getStoredToken(), 'jwt-persist-123');
+  assert.deepEqual(api.getStoredUser(), { _id: 'u1', email: 'test@example.com' });
+
+  // Simulate request interceptor attaching Authorization header after restart
+  const fulfilled = api.default.interceptors.request.handlers[0].fulfilled;
+  const reqConfig = fulfilled({ headers: {} });
+  assert.equal(reqConfig.headers.Authorization, 'Bearer jwt-persist-123');
+
+  // Simulate explicit logout clearing both storages
+  api.clearStoredAuth();
+  assert.equal(api.getStoredToken(), null);
+  assert.equal(api.getStoredUser(), null);
 });
 

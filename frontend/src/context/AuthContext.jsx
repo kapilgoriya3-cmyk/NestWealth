@@ -1,11 +1,14 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   authAPI,
   getStoredToken,
   getStoredUser,
   clearStoredAuth,
 } from '../services/api';
-import { resolveSessionRefreshFailure } from '../utils/authSession';
+import {
+  resolveSessionRefreshFailure,
+  shouldPersistSessionLocally,
+} from '../utils/authSession';
 
 const AuthContext = createContext();
 
@@ -17,9 +20,22 @@ export const useAuth = () => {
   return context;
 };
 
+const getActiveTokenStorage = () => {
+  if (localStorage.getItem('nestwealth_token')) return localStorage;
+  if (sessionStorage.getItem('nestwealth_token')) return sessionStorage;
+  return null;
+};
+
+const syncStoredUser = (user) => {
+  const targetStorage = getActiveTokenStorage();
+  if (targetStorage) {
+    targetStorage.setItem('nestwealth_user', JSON.stringify(user));
+  }
+};
+
 const persistAuth = (token, user, rememberMe = true) => {
   clearStoredAuth();
-  const storage = rememberMe ? localStorage : sessionStorage;
+  const storage = shouldPersistSessionLocally(rememberMe) ? localStorage : sessionStorage;
   storage.setItem('nestwealth_token', token);
   storage.setItem('nestwealth_user', JSON.stringify(user));
 };
@@ -32,41 +48,93 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState(null);
 
-  const refreshUser = useCallback(async () => {
-    const storedToken = getStoredToken();
-    if (!storedToken) {
-      setUser(null);
-      setToken(null);
-      setSessionValidated(false);
+  const authEpochRef = useRef(0);
+  const latestRefreshIdRef = useRef(0);
+  const sessionValidatedRef = useRef(false);
+  const onlineRetryTimerRef = useRef(null);
+
+  const clearOnlineRetryTimer = useCallback(() => {
+    if (onlineRetryTimerRef.current) {
+      window.clearTimeout(onlineRetryTimerRef.current);
+      onlineRetryTimerRef.current = null;
+    }
+  }, []);
+
+  const applyAuthenticatedSession = useCallback(
+    (receivedToken, receivedUser, rememberMe = true) => {
+      clearOnlineRetryTimer();
+      authEpochRef.current += 1;
+      sessionValidatedRef.current = true;
+      setToken(receivedToken);
+      setUser(receivedUser);
+      setSessionValidated(true);
       setOfflineAuthPending(false);
       setLoading(false);
-      return;
+      persistAuth(receivedToken, receivedUser, rememberMe);
+    },
+    [clearOnlineRetryTimer]
+  );
+
+  const refreshUser = useCallback(async () => {
+    const epoch = authEpochRef.current;
+    const refreshId = ++latestRefreshIdRef.current;
+    const storedToken = getStoredToken();
+
+    if (!storedToken) {
+      if (epoch === authEpochRef.current && refreshId === latestRefreshIdRef.current) {
+        sessionValidatedRef.current = false;
+        setUser(null);
+        setToken(null);
+        setSessionValidated(false);
+        setOfflineAuthPending(false);
+        setLoading(false);
+      }
+      return { status: 'no_token' };
     }
 
     try {
       const res = await authAPI.getMe();
-      if (res.data && res.data.user) {
-        setUser(res.data.user);
-        setToken(storedToken);
-        setSessionValidated(true);
-        setOfflineAuthPending(false);
-        const targetStorage = localStorage.getItem('nestwealth_token')
-          ? localStorage
-          : sessionStorage;
-        targetStorage.setItem('nestwealth_user', JSON.stringify(res.data.user));
+      if (epoch !== authEpochRef.current || refreshId !== latestRefreshIdRef.current) {
+        return { status: 'stale' };
       }
+
+      if (!res.data?.user) {
+        throw new Error('Invalid session verification response');
+      }
+
+      sessionValidatedRef.current = true;
+      setUser(res.data.user);
+      setToken(storedToken);
+      setSessionValidated(true);
+      setOfflineAuthPending(false);
+      syncStoredUser(res.data.user);
+      return { status: 'validated' };
     } catch (err) {
+      if (epoch !== authEpochRef.current || refreshId !== latestRefreshIdRef.current) {
+        return { status: 'stale' };
+      }
+
       console.warn('Session verification failed:', err.message);
       const outcome = resolveSessionRefreshFailure(err);
       if (outcome.shouldClearStoredAuth) {
         clearStoredAuth();
+        sessionValidatedRef.current = false;
         setUser(null);
         setToken(null);
+        setSessionValidated(false);
+        setOfflineAuthPending(false);
+        return { status: 'unauthorized' };
       }
-      setSessionValidated(outcome.sessionValidated);
-      setOfflineAuthPending(outcome.offlineAuthPending);
+
+      if (!sessionValidatedRef.current) {
+        setSessionValidated(false);
+        setOfflineAuthPending(true);
+      }
+      return { status: 'offline' };
     } finally {
-      setLoading(false);
+      if (epoch === authEpochRef.current && refreshId === latestRefreshIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -74,38 +142,54 @@ export const AuthProvider = ({ children }) => {
     refreshUser();
 
     const handleUnauthorized = () => {
+      clearOnlineRetryTimer();
+      authEpochRef.current += 1;
       clearStoredAuth();
+      sessionValidatedRef.current = false;
       setUser(null);
       setToken(null);
       setSessionValidated(false);
       setOfflineAuthPending(false);
+      setLoading(false);
     };
 
-    const handleOnline = () => {
-      if (getStoredToken()) {
-        refreshUser();
+    const handleOnline = async () => {
+      if (sessionValidatedRef.current || !getStoredToken()) {
+        return;
+      }
+
+      const result = await refreshUser();
+      if (
+        result?.status === 'offline' &&
+        !sessionValidatedRef.current &&
+        getStoredToken() &&
+        navigator.onLine !== false
+      ) {
+        clearOnlineRetryTimer();
+        onlineRetryTimerRef.current = window.setTimeout(() => {
+          onlineRetryTimerRef.current = null;
+          if (!sessionValidatedRef.current && getStoredToken() && navigator.onLine !== false) {
+            refreshUser();
+          }
+        }, 1500);
       }
     };
 
     window.addEventListener('nestwealth:unauthorized', handleUnauthorized);
     window.addEventListener('online', handleOnline);
     return () => {
+      clearOnlineRetryTimer();
       window.removeEventListener('nestwealth:unauthorized', handleUnauthorized);
       window.removeEventListener('online', handleOnline);
     };
-  }, [refreshUser]);
+  }, [refreshUser, clearOnlineRetryTimer]);
 
   const login = async (email, password, rememberMe = true) => {
     setAuthError(null);
     try {
       const res = await authAPI.login({ email, password, rememberMe });
       const { token: receivedToken, user: receivedUser } = res.data;
-
-      setToken(receivedToken);
-      setUser(receivedUser);
-      setSessionValidated(true);
-      setOfflineAuthPending(false);
-      persistAuth(receivedToken, receivedUser, rememberMe);
+      applyAuthenticatedSession(receivedToken, receivedUser, rememberMe);
       return { success: true, user: receivedUser };
     } catch (err) {
       const msg = err.response?.data?.message || 'Failed to sign in. Please check credentials.';
@@ -119,12 +203,7 @@ export const AuthProvider = ({ children }) => {
     try {
       const res = await authAPI.register({ name, email, password, phone });
       const { token: receivedToken, user: receivedUser } = res.data;
-
-      setToken(receivedToken);
-      setUser(receivedUser);
-      setSessionValidated(true);
-      setOfflineAuthPending(false);
-      persistAuth(receivedToken, receivedUser, true);
+      applyAuthenticatedSession(receivedToken, receivedUser, true);
       return { success: true, user: receivedUser };
     } catch (err) {
       const msg = err.response?.data?.message || 'Registration failed. Please try again.';
@@ -138,12 +217,7 @@ export const AuthProvider = ({ children }) => {
     try {
       const res = await authAPI.googleLogin({ credential, rememberMe });
       const { token: receivedToken, user: receivedUser } = res.data;
-
-      setToken(receivedToken);
-      setUser(receivedUser);
-      setSessionValidated(true);
-      setOfflineAuthPending(false);
-      persistAuth(receivedToken, receivedUser, rememberMe);
+      applyAuthenticatedSession(receivedToken, receivedUser, rememberMe);
       return { success: true, user: receivedUser };
     } catch (err) {
       const msg = err.response?.data?.message || 'Google Sign-In failed. Please try again.';
@@ -153,20 +227,21 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    clearOnlineRetryTimer();
+    authEpochRef.current += 1;
+    sessionValidatedRef.current = false;
     setToken(null);
     setUser(null);
     setSessionValidated(false);
     setOfflineAuthPending(false);
+    setLoading(false);
     clearStoredAuth();
   };
 
   const updateUserProfile = (updatedFields) => {
     setUser((prev) => {
       const updated = { ...prev, ...updatedFields };
-      const targetStorage = localStorage.getItem('nestwealth_token')
-        ? localStorage
-        : sessionStorage;
-      targetStorage.setItem('nestwealth_user', JSON.stringify(updated));
+      syncStoredUser(updated);
       return updated;
     });
   };

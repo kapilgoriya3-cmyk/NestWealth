@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE_URL = import.meta.env?.VITE_API_URL || 'http://localhost:5000/api';
 
 export const getStoredToken = () =>
   localStorage.getItem('nestwealth_token') || sessionStorage.getItem('nestwealth_token');
@@ -27,7 +27,7 @@ const apiClient = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 10000,
+  timeout: 25000,
 });
 
 // Request interceptor to attach JWT token
