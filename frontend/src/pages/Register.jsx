@@ -4,6 +4,7 @@ import { Eye, EyeOff, Lock, Mail, User, Phone, AlertCircle } from 'lucide-react'
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/Common/Toast';
 import GoogleSignInButton from '../components/Common/GoogleSignInButton';
+import BotanicalBackdrop from '../components/Common/BotanicalBackdrop';
 
 const Register = () => {
   const [name, setName] = useState('');
@@ -107,6 +108,7 @@ const Register = () => {
 
       {/* Right Register Card */}
       <div className="auth-form-side">
+        <BotanicalBackdrop variant="auth" />
         <div className="auth-card">
           <h2>Create Account</h2>
           <p className="auth-subtitle">Sign up to get started with NestWealth</p>

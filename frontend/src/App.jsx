@@ -8,6 +8,7 @@ import Sidebar from './components/Sidebar';
 import Navbar from './components/Navbar';
 import MobileNav from './components/MobileNav';
 import { LoadingSpinner } from './components/Common/EmptyState';
+import BotanicalBackdrop from './components/Common/BotanicalBackdrop';
 
 // Lazy-loaded pages for route-level code splitting
 const Login = lazy(() => import('./pages/Login'));
@@ -89,7 +90,7 @@ const AppLayout = () => {
           height: '100vh',
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: '#F4F7FB',
+          backgroundColor: 'var(--main-bg, #FAF9F4)',
         }}
       >
         <LoadingSpinner text="Loading NestWealth..." />
@@ -106,6 +107,7 @@ const AppLayout = () => {
 
     return (
       <div className="offline-session-screen">
+        <BotanicalBackdrop variant="auth" />
         <div className="card-panel offline-fallback-card">
           <WifiOff size={32} color="#10B981" />
           <h3>Connection Unavailable</h3>
@@ -145,6 +147,7 @@ const AppLayout = () => {
     <div className="app-container">
       <Sidebar />
       <div className="main-content">
+        <BotanicalBackdrop variant="app" />
         <Navbar />
         {!isOnline && (
           <div className="offline-banner" role="status">

@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/Common/Toast';
 import Modal from '../components/Common/Modal';
 import GoogleSignInButton from '../components/Common/GoogleSignInButton';
+import BotanicalBackdrop from '../components/Common/BotanicalBackdrop';
 import { authAPI } from '../services/api';
 
 const Login = () => {
@@ -115,38 +116,165 @@ const Login = () => {
   return (
     <div className="auth-container">
       {/* Left Branding Hero Section */}
-      <div className="auth-hero">
-        <div className="auth-hero-brand">
-          <span className="brand-icon">▥</span>
-          <span>NestWealth</span>
-        </div>
+      <div className="auth-hero auth-hero-login">
+        {/* Subtle corner botanical line-art integrated with dark navy-emerald surface */}
+        <svg
+          className="auth-hero-botanical auth-hero-botanical-top"
+          viewBox="0 0 260 220"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+        >
+          <path
+            d="M254 12C212 38 176 78 148 132C138 152 130 172 126 194"
+            stroke="#A3B89D"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            opacity="0.34"
+          />
+          <path
+            d="M212 42C186 34 160 40 144 58C166 68 194 62 212 42Z"
+            fill="#10B981"
+            fillOpacity="0.1"
+            stroke="#A3B89D"
+            strokeWidth="1.15"
+            opacity="0.44"
+          />
+          <path
+            d="M190 68C210 84 222 106 220 130C196 120 182 98 190 68Z"
+            fill="#E8EFE5"
+            fillOpacity="0.06"
+            stroke="#A3B89D"
+            strokeWidth="1.15"
+            opacity="0.38"
+          />
+          <path
+            d="M164 100C138 96 114 108 102 128C124 136 148 124 164 100Z"
+            fill="#10B981"
+            fillOpacity="0.08"
+            stroke="#34D399"
+            strokeOpacity="0.35"
+            strokeWidth="1.1"
+            opacity="0.46"
+          />
+          <path
+            d="M148 130C170 140 184 158 186 180C164 172 148 156 148 130Z"
+            fill="#E8EFE5"
+            fillOpacity="0.05"
+            stroke="#A3B89D"
+            strokeWidth="1.1"
+            opacity="0.35"
+          />
+        </svg>
 
-        <h1>
-          Build Better Habits.
-          <br />
-          Grow Your Wealth.
-        </h1>
+        <svg
+          className="auth-hero-botanical auth-hero-botanical-bottom"
+          viewBox="0 0 260 220"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+        >
+          <path
+            d="M8 212C48 182 84 142 112 94C122 76 130 58 136 38"
+            stroke="#A3B89D"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            opacity="0.28"
+          />
+          <path
+            d="M44 182C70 190 94 184 112 166C90 156 64 162 44 182Z"
+            fill="#10B981"
+            fillOpacity="0.09"
+            stroke="#A3B89D"
+            strokeWidth="1.15"
+            opacity="0.4"
+          />
+          <path
+            d="M68 156C46 140 34 118 36 96C58 106 72 126 68 156Z"
+            fill="#E8EFE5"
+            fillOpacity="0.05"
+            stroke="#A3B89D"
+            strokeWidth="1.1"
+            opacity="0.36"
+          />
+          <path
+            d="M94 126C120 130 142 118 156 98C134 90 110 102 94 126Z"
+            fill="#10B981"
+            fillOpacity="0.08"
+            stroke="#34D399"
+            strokeOpacity="0.32"
+            strokeWidth="1.1"
+            opacity="0.42"
+          />
+        </svg>
 
-        <p>
-          Track your income, expenses, savings and investments — all in one place.
-        </p>
+        <div className="auth-hero-inner">
+          <div className="auth-hero-brand">
+            <span className="brand-icon">▥</span>
+            <span>NestWealth</span>
+          </div>
 
-        <div className="auth-art-container">
-          <div className="auth-art-icon">🌱</div>
-          <div>
-            <div style={{ fontSize: '13px', fontWeight: 700, color: '#34D399' }}>
-              Financial Discipline
+          <h1 className="auth-hero-title">
+            Build Better Habits.
+            <br />
+            <span className="auth-hero-title-accent">Grow Your Wealth.</span>
+          </h1>
+
+          <p className="auth-hero-desc">
+            Track your income, expenses, savings and investments — all in one place.
+          </p>
+
+          <div className="auth-discipline-card">
+            <div className="auth-discipline-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path
+                  d="M12 20V11M12 15C12 10.8 15.6 7.5 19.8 8C19.4 12.2 16 15.4 12 15ZM12 12.5C12 8.8 8.6 6 4.8 6.4C5.2 10.2 8.4 13 12 12.5Z"
+                  stroke="#34D399"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
             </div>
-            <div style={{ fontSize: '11px', color: '#D1FAE5' }}>
-              Small steps today, big wealth tomorrow ↗
+            <div className="auth-discipline-body">
+              <div className="auth-discipline-title">Financial Discipline</div>
+              <div className="auth-discipline-subtitle">
+                Small steps today, big wealth tomorrow
+              </div>
+            </div>
+            <div className="auth-discipline-trend" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path
+                  d="M4 16L9.5 10.5L13.5 14.5L20 8M20 8H15M20 8V13"
+                  stroke="#6EE7B7"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
             </div>
           </div>
-          <div style={{ marginLeft: 'auto', fontSize: '24px' }}>💰</div>
+
+          <div className="auth-hero-pillars" aria-label="Core platform highlights">
+            <span className="auth-hero-pillar">
+              <span className="auth-pillar-dot" aria-hidden="true" />
+              Expense Clarity
+            </span>
+            <span className="auth-hero-pillar">
+              <span className="auth-pillar-dot" aria-hidden="true" />
+              Goal Milestones
+            </span>
+            <span className="auth-hero-pillar">
+              <span className="auth-pillar-dot" aria-hidden="true" />
+              Habit Consistency
+            </span>
+          </div>
         </div>
       </div>
 
       {/* Right Login Form Section */}
       <div className="auth-form-side">
+        <BotanicalBackdrop variant="auth" />
         <div className="auth-card">
           <h2>Welcome Back</h2>
           <p className="auth-subtitle">Sign in to your account to continue</p>
