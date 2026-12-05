@@ -423,3 +423,30 @@ test('ensurePushForReminderOptIn requests permission on explicit action and pres
   assert.equal(grantedOutcome.pushEnabled, true);
   assert.equal(grantedOutcome.status, 'subscribed');
 });
+
+test('Planner reminder components import Bell and every rendered JSX component tag', () => {
+  for (const relPath of [
+    'src/components/Planner/DailyTasksTab.jsx',
+    'src/components/Planner/MonthlyGoalsTab.jsx',
+    'src/components/Planner/PlannerReminderBox.jsx',
+  ]) {
+    const src = fs.readFileSync(path.join(frontendDir, relPath), 'utf8');
+    const tags = [...new Set([...src.matchAll(/<([A-Z][A-Za-z0-9_]*)\b/g)].map((m) => m[1]))];
+    const lastImportIdx = Math.max(0, src.lastIndexOf('\nimport '));
+    const importEnd = lastImportIdx ? src.indexOf(';', lastImportIdx) : 0;
+    const importHeader = src.slice(0, importEnd + 1);
+
+    for (const tag of tags) {
+      const hasImportOrDecl =
+        importHeader.includes(tag) ||
+        src.includes(`const ${tag}`) ||
+        src.includes(`function ${tag}`) ||
+        src.includes(`class ${tag}`);
+      assert.equal(hasImportOrDecl, true, `${relPath} must import or define <${tag} />`);
+    }
+
+    if (src.includes('<Bell')) {
+      assert.match(importHeader, /\bBell\b/, `${relPath} renders <Bell /> and must import Bell`);
+    }
+  }
+});

@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Target,
+  Bell,
 } from 'lucide-react';
 import Modal from '../Common/Modal';
 import ConfirmModal from '../Common/ConfirmModal';
