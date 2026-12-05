@@ -154,6 +154,12 @@ export const notificationsAPI = {
   markAsRead: (id) => apiClient.patch(`/notifications/${id}/read`),
   markAllAsRead: () => apiClient.patch('/notifications/read-all'),
   delete: (id) => apiClient.delete(`/notifications/${id}`),
+  getVapidPublicKey: () => apiClient.get('/notifications/push/vapid-public-key'),
+  subscribePush: (data) => apiClient.post('/notifications/push/subscribe', data),
+  unsubscribePush: (endpoint) =>
+    apiClient.delete('/notifications/push/unsubscribe', { data: { endpoint } }),
+  getPushStatus: () => apiClient.get('/notifications/push/status'),
+  sendTestPush: (data = {}) => apiClient.post('/notifications/push/test', data),
 };
 
 export default apiClient;

@@ -9,13 +9,14 @@ import {
   Target,
   CheckCircle2,
   Calendar,
-  Bell,
 } from 'lucide-react';
 import Modal from '../Common/Modal';
 import ConfirmModal from '../Common/ConfirmModal';
 import { EmptyState, LoadingSpinner } from '../Common/EmptyState';
 import { useToast } from '../Common/Toast';
-import { plannerAPI } from '../../services/api';
+import { plannerAPI, notificationsAPI } from '../../services/api';
+import { syncExistingPushSubscription } from '../../utils/pushNotifications';
+import PlannerReminderBox from './PlannerReminderBox';
 import { formatDate } from '../../utils/formatters';
 import {
   PLANNER_CATEGORIES,
@@ -264,6 +265,9 @@ const MonthlyGoalsTab = ({ goals = [], loading, onDataChanged }) => {
         const res = await plannerAPI.createGoal(payload);
         toast.success(res.data?.message || 'Monthly goal created.');
       }
+      if (payload.reminderEnabled) {
+        void syncExistingPushSubscription(notificationsAPI);
+      }
       setGoalModalOpen(false);
       setSuggestedPlan(null);
       onDataChanged?.();
@@ -328,6 +332,9 @@ const MonthlyGoalsTab = ({ goals = [], loading, onDataChanged }) => {
       } else {
         await plannerAPI.createMilestone(milestoneGoalId, payload);
         toast.success('Weekly milestone added.');
+      }
+      if (payload.reminderEnabled) {
+        void syncExistingPushSubscription(notificationsAPI);
       }
       setMilestoneModalOpen(false);
       onDataChanged?.();
@@ -954,49 +961,23 @@ const MonthlyGoalsTab = ({ goals = [], loading, onDataChanged }) => {
             </div>
           )}
 
-          <div className="planner-reminder-box">
-            <label className="planner-reminder-toggle">
-              <input
-                type="checkbox"
-                checked={goalForm.reminderEnabled}
-                onChange={(e) =>
-                  setGoalForm((prev) => ({
-                    ...prev,
-                    reminderEnabled: e.target.checked,
-                    reminderDate: prev.reminderDate || prev.targetDate,
-                    reminderTime: prev.reminderTime || '09:00',
-                  }))
-                }
-              />
-              <Bell size={14} color="#10B981" />
-              <span>Enable monthly goal reminder notification</span>
-            </label>
-
-            {goalForm.reminderEnabled && (
-              <div className="responsive-grid-2" style={{ marginTop: '10px' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label>Reminder Date</label>
-                  <input
-                    type="date"
-                    className="form-input"
-                    value={goalForm.reminderDate}
-                    onChange={(e) => setGoalForm({ ...goalForm, reminderDate: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label>Reminder Time ({getBrowserTimeZone()})</label>
-                  <input
-                    type="time"
-                    className="form-input"
-                    value={goalForm.reminderTime}
-                    onChange={(e) => setGoalForm({ ...goalForm, reminderTime: e.target.value })}
-                    required
-                  />
-                </div>
-              </div>
-            )}
-          </div>
+          <PlannerReminderBox
+            enabled={goalForm.reminderEnabled}
+            label="Enable monthly goal reminder (In-App & Phone Push)"
+            date={goalForm.reminderDate}
+            time={goalForm.reminderTime}
+            showDate
+            onToggle={(checked) =>
+              setGoalForm((prev) => ({
+                ...prev,
+                reminderEnabled: checked,
+                reminderDate: prev.reminderDate || prev.targetDate,
+                reminderTime: prev.reminderTime || '09:00',
+              }))
+            }
+            onDateChange={(val) => setGoalForm((prev) => ({ ...prev, reminderDate: val }))}
+            onTimeChange={(val) => setGoalForm((prev) => ({ ...prev, reminderTime: val }))}
+          />
 
           <div className="modal-actions">
             <button
@@ -1078,53 +1059,23 @@ const MonthlyGoalsTab = ({ goals = [], loading, onDataChanged }) => {
               />
             </div>
           </div>
-          <div className="planner-reminder-box">
-            <label className="planner-reminder-toggle">
-              <input
-                type="checkbox"
-                checked={milestoneForm.reminderEnabled}
-                onChange={(e) =>
-                  setMilestoneForm((prev) => ({
-                    ...prev,
-                    reminderEnabled: e.target.checked,
-                    reminderDate: prev.reminderDate || prev.deadline,
-                    reminderTime: prev.reminderTime || '09:00',
-                  }))
-                }
-              />
-              <Bell size={14} color="#10B981" />
-              <span>Enable milestone reminder notification</span>
-            </label>
-
-            {milestoneForm.reminderEnabled && (
-              <div className="responsive-grid-2" style={{ marginTop: '10px' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label>Reminder Date</label>
-                  <input
-                    type="date"
-                    className="form-input"
-                    value={milestoneForm.reminderDate}
-                    onChange={(e) =>
-                      setMilestoneForm({ ...milestoneForm, reminderDate: e.target.value })
-                    }
-                    required
-                  />
-                </div>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label>Reminder Time ({getBrowserTimeZone()})</label>
-                  <input
-                    type="time"
-                    className="form-input"
-                    value={milestoneForm.reminderTime}
-                    onChange={(e) =>
-                      setMilestoneForm({ ...milestoneForm, reminderTime: e.target.value })
-                    }
-                    required
-                  />
-                </div>
-              </div>
-            )}
-          </div>
+          <PlannerReminderBox
+            enabled={milestoneForm.reminderEnabled}
+            label="Enable milestone reminder (In-App & Phone Push)"
+            date={milestoneForm.reminderDate}
+            time={milestoneForm.reminderTime}
+            showDate
+            onToggle={(checked) =>
+              setMilestoneForm((prev) => ({
+                ...prev,
+                reminderEnabled: checked,
+                reminderDate: prev.reminderDate || prev.deadline,
+                reminderTime: prev.reminderTime || '09:00',
+              }))
+            }
+            onDateChange={(val) => setMilestoneForm((prev) => ({ ...prev, reminderDate: val }))}
+            onTimeChange={(val) => setMilestoneForm((prev) => ({ ...prev, reminderTime: val }))}
+          />
 
           <div className="modal-actions">
             <button type="button" className="btn-secondary" onClick={() => setMilestoneModalOpen(false)}>

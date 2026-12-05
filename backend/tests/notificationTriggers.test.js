@@ -862,3 +862,120 @@ test('deleteAccount removes Notification and PushSubscription records owned by t
   }
 });
 
+test('dispatchUserNotification safely truncates oversized title and message within schema limits', async () => {
+  await withMockEnv(
+    {
+      users: [{ _id: USER_A }],
+      subscriptions: [{ userId: USER_A, endpoint: 'https://fcm.googleapis.com/fcm/send/a' }],
+    },
+    async ({ store, deliveredPushes }) => {
+      const longTitle = 'A'.repeat(200);
+      const longMessage = 'B'.repeat(700);
+      const res = await dispatchUserNotification({
+        userId: USER_A,
+        title: longTitle,
+        message: longMessage,
+        type: 'savings',
+        actionUrl: '/goals',
+        dedupeKey: 'savings:long-test',
+      });
+
+      assert.equal(res.created, true);
+      assert.equal(res.pushSent, true);
+      assert.equal(store.notifications[0].title.length, 140);
+      assert.equal(store.notifications[0].message.length, 500);
+      assert.equal(deliveredPushes[0].payload.title.length, 140);
+      assert.equal(deliveredPushes[0].payload.body.length, 500);
+    }
+  );
+});
+
+test('POST /api/notifications/process-reminders verifies CRON_SECRET, runs due reminder push when PWA is closed, and blocks duplicates', async () => {
+  const prevCronSecret = process.env.CRON_SECRET;
+  const requestWithHeaders = (method, path, headersObj = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        new URL(path, baseUrl),
+        { method, headers: headersObj },
+        (res) => {
+          let data = '';
+          res.on('data', (chunk) => {
+            data += chunk;
+          });
+          res.on('end', () => {
+            let parsed = data;
+            try {
+              parsed = JSON.parse(data);
+            } catch {}
+            resolve({ status: res.statusCode, body: parsed });
+          });
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+
+  try {
+    // Missing CRON_SECRET fails closed with 503
+    delete process.env.CRON_SECRET;
+    const unconfiguredRes = await requestWithHeaders('POST', '/api/notifications/process-reminders');
+    assert.equal(unconfiguredRes.status, 503);
+
+    // Configured secret rejects missing or invalid x-cron-secret with 401
+    process.env.CRON_SECRET = 'super_secret_cron_token_123';
+    const missingSecretRes = await requestWithHeaders('POST', '/api/notifications/process-reminders');
+    assert.equal(missingSecretRes.status, 401);
+
+    const wrongSecretRes = await requestWithHeaders('POST', '/api/notifications/process-reminders', {
+      'x-cron-secret': 'wrong_token',
+    });
+    assert.equal(wrongSecretRes.status, 401);
+
+    // Valid secret triggers reminder sweep for due task even when PWA is closed & delivers push
+    await withMockEnv(
+      {
+        users: [{ _id: USER_A }],
+        subscriptions: [{ userId: USER_A, endpoint: 'https://fcm.googleapis.com/fcm/send/android-closed' }],
+        tasks: [
+          {
+            _id: new mongoose.Types.ObjectId().toString(),
+            user: USER_A,
+            title: 'Evening Rent Check',
+            dateKey: '2026-12-01',
+            category: 'Finance',
+            status: 'Pending',
+            reminderEnabled: true,
+            reminderTime: '09:00',
+            reminderTimezone: 'UTC',
+            reminderAt: new Date(Date.now() - 60 * 1000),
+            reminderSentAt: null,
+            reminderProcessingAt: null,
+          },
+        ],
+      },
+      async ({ store, deliveredPushes }) => {
+        const okRes = await requestWithHeaders('POST', '/api/notifications/process-reminders', {
+          'x-cron-secret': 'super_secret_cron_token_123',
+        });
+        assert.equal(okRes.status, 200);
+        assert.equal(okRes.body.success, true);
+        assert.equal(okRes.body.summary.tasks.created, 1);
+        assert.equal(store.notifications.length, 1);
+        assert.equal(deliveredPushes.length, 1);
+        assert.match(deliveredPushes[0].payload.title, /Evening Rent Check/);
+
+        // Repeat cron ping must NOT create duplicate notification or duplicate push
+        const secondRes = await requestWithHeaders('POST', '/api/notifications/process-reminders', {
+          'x-cron-secret': 'super_secret_cron_token_123',
+        });
+        assert.equal(secondRes.status, 200);
+        assert.equal(secondRes.body.summary.totalCreated, 0);
+        assert.equal(deliveredPushes.length, 1);
+      }
+    );
+  } finally {
+    if (prevCronSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = prevCronSecret;
+  }
+});
+

@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Notification = require('../models/Notification');
 const { NOTIFICATION_TYPES } = require('../models/Notification');
@@ -7,6 +8,7 @@ const {
   getPublicVapidKey,
   sendPushToUser,
 } = require('../services/pushService');
+const { processDuePlannerReminders } = require('../services/plannerReminderWorker');
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 15;
@@ -512,6 +514,58 @@ exports.sendTestPush = async (req, res, next) => {
       success: true,
       message: 'Test push notification sent.',
       delivery,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const timingSafeSecretMatch = (expected, provided) => {
+  if (!expected || !provided || typeof provided !== 'string') return false;
+  const expectedDigest = crypto.createHash('sha256').update(expected).digest();
+  const providedDigest = crypto.createHash('sha256').update(provided.trim()).digest();
+  return crypto.timingSafeEqual(expectedDigest, providedDigest);
+};
+
+// @desc    Trigger scheduled planner reminder sweep (protected by CRON_SECRET)
+// @route   POST /api/notifications/process-reminders
+// @access  Scheduler / Cron Secret
+exports.processScheduledReminders = async (req, res, next) => {
+  try {
+    const configuredSecret = process.env.CRON_SECRET ? process.env.CRON_SECRET.trim() : '';
+    if (!configuredSecret) {
+      return res.status(503).json({
+        success: false,
+        message: 'Scheduled reminder processing is not configured (missing CRON_SECRET).',
+      });
+    }
+
+    const headerSecret = req.headers['x-cron-secret'];
+    const authHeader = req.headers.authorization;
+    const bearerSecret =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+    const providedSecret = typeof headerSecret === 'string' ? headerSecret : bearerSecret;
+
+    if (!timingSafeSecretMatch(configuredSecret, providedSecret)) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unauthorized reminder scheduler request.',
+      });
+    }
+
+    // If Mongoose is still establishing initial cold-start connection, wait briefly
+    if (mongoose.connection.readyState === 2 && typeof mongoose.connection.asPromise === 'function') {
+      await mongoose.connection.asPromise();
+    }
+
+    const summary = await processDuePlannerReminders();
+
+    res.status(200).json({
+      success: true,
+      timestamp: new Date().toISOString(),
+      summary,
     });
   } catch (error) {
     next(error);

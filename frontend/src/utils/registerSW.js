@@ -19,11 +19,12 @@ export const registerServiceWorker = () => {
     return;
   }
 
-  window.addEventListener('load', () => {
+  const register = () => {
     navigator.serviceWorker
       .register('/sw.js', { scope: '/' })
       .then((registration) => {
-        // Trigger clean check for updates when connectivity or tab focus resumes
+        registration.update().catch(() => {});
+        // Trigger clean check for updates when connectivity resumes
         window.addEventListener('online', () => {
           registration.update().catch(() => {});
         });
@@ -31,6 +32,12 @@ export const registerServiceWorker = () => {
       .catch((err) => {
         console.warn('Service worker registration skipped:', err.message);
       });
-  });
+  };
+
+  if (document.readyState === 'complete') {
+    register();
+  } else {
+    window.addEventListener('load', register, { once: true });
+  }
 };
 

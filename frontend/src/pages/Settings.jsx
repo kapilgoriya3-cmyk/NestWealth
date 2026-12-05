@@ -15,11 +15,50 @@ import {
   Trash2,
   Image as ImageIcon,
   Send,
+  Bell,
+  BellOff,
+  Smartphone,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/Common/Toast';
 import ConfirmModal from '../components/Common/ConfirmModal';
-import { settingsAPI, feedbackAPI } from '../services/api';
+import { settingsAPI, feedbackAPI, notificationsAPI } from '../services/api';
+import {
+  getPushOverview,
+  enablePushNotifications,
+  disablePushNotifications,
+  sendTestPushNotification,
+} from '../utils/pushNotifications';
+
+const PUSH_PERMISSION_LABELS = {
+  granted: 'Granted',
+  denied: 'Blocked',
+  default: 'Not Requested',
+  unsupported: 'Unsupported',
+};
+
+const PUSH_CATEGORY_OPTIONS = [
+  {
+    key: 'pushPlannerReminders',
+    title: 'Planner Reminders',
+    description: 'Scheduled alerts for daily planner tasks, monthly goals, and weekly milestones.',
+  },
+  {
+    key: 'pushSavingsGoals',
+    title: 'Savings Goal Updates',
+    description: 'Progress updates and completion alerts for your savings goals.',
+  },
+  {
+    key: 'pushBudgetAlerts',
+    title: 'Budget Alerts',
+    description: 'Push warnings when category spending nears or exceeds your monthly budget.',
+  },
+  {
+    key: 'pushTransactions',
+    title: 'Transaction Notifications',
+    description: 'Activity alerts for new income and expense entries.',
+  },
+];
 
 const Settings = () => {
   const { user, updateUserProfile, refreshUser, logout } = useAuth();
@@ -49,7 +88,27 @@ const Settings = () => {
   );
   const [weeklyDigest, setWeeklyDigest] = useState(user?.preferences?.weeklyDigest ?? true);
   const [budgetAlerts, setBudgetAlerts] = useState(user?.preferences?.budgetAlerts ?? true);
+  const [pushPreferences, setPushPreferences] = useState({
+    pushPlannerReminders: user?.preferences?.pushPlannerReminders ?? true,
+    pushSavingsGoals: user?.preferences?.pushSavingsGoals ?? true,
+    pushBudgetAlerts: user?.preferences?.pushBudgetAlerts ?? true,
+    pushTransactions: user?.preferences?.pushTransactions ?? true,
+  });
   const [prefLoading, setPrefLoading] = useState(false);
+
+  // Web Push Device State
+  const [pushOverview, setPushOverview] = useState({
+    supported: true,
+    unsupportedReason: '',
+    permission: 'default',
+    browserSubscribed: false,
+    serverConfigured: false,
+    serverSubscribed: false,
+    deviceCount: 0,
+    statusError: '',
+  });
+  const [pushStatusLoading, setPushStatusLoading] = useState(false);
+  const [pushActionBusy, setPushActionBusy] = useState(false);
 
   // Security / Password State
   const [currentPassword, setCurrentPassword] = useState('');
@@ -81,9 +140,31 @@ const Settings = () => {
         setEmailNotifications(user.preferences.emailNotifications ?? true);
         setWeeklyDigest(user.preferences.weeklyDigest ?? true);
         setBudgetAlerts(user.preferences.budgetAlerts ?? true);
+        setPushPreferences({
+          pushPlannerReminders: user.preferences.pushPlannerReminders ?? true,
+          pushSavingsGoals: user.preferences.pushSavingsGoals ?? true,
+          pushBudgetAlerts: user.preferences.pushBudgetAlerts ?? true,
+          pushTransactions: user.preferences.pushTransactions ?? true,
+        });
       }
     }
   }, [user]);
+
+  const loadPushOverview = useCallback(async () => {
+    setPushStatusLoading(true);
+    try {
+      const overview = await getPushOverview(notificationsAPI);
+      setPushOverview(overview);
+    } finally {
+      setPushStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'preferences') {
+      loadPushOverview();
+    }
+  }, [activeTab, loadPushOverview]);
 
   const fetchMyFeedback = useCallback(async () => {
     try {
@@ -166,6 +247,7 @@ const Settings = () => {
           emailNotifications,
           weeklyDigest,
           budgetAlerts,
+          ...pushPreferences,
         },
       };
 
@@ -179,6 +261,65 @@ const Settings = () => {
       toast.error(err.response?.data?.message || 'Failed to update preferences.');
     } finally {
       setPrefLoading(false);
+    }
+  };
+
+  const handleTogglePushCategory = (key, checked) => {
+    setPushPreferences((prev) => ({
+      ...prev,
+      [key]: checked,
+    }));
+  };
+
+  const handleEnablePhonePush = async () => {
+    setPushActionBusy(true);
+    try {
+      const result = await enablePushNotifications(notificationsAPI);
+      if (!result.success) {
+        toast.error(result.message || 'Could not enable phone notifications.');
+      } else {
+        toast.success('Phone push notifications enabled for this device.');
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to enable push notifications.');
+    } finally {
+      setPushActionBusy(false);
+      await loadPushOverview();
+    }
+  };
+
+  const handleDisablePhonePush = async () => {
+    setPushActionBusy(true);
+    try {
+      const result = await disablePushNotifications(notificationsAPI);
+      if (result.unsubscribed) {
+        toast.success('Phone push notifications disabled for this device.');
+      } else {
+        toast.info('This device is not currently subscribed.');
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Failed to disable push notifications.');
+    } finally {
+      setPushActionBusy(false);
+      await loadPushOverview();
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setPushActionBusy(true);
+    try {
+      const res = await sendTestPushNotification(notificationsAPI);
+      const sentCount = res?.data?.delivery?.sent ?? 0;
+      if (sentCount > 0) {
+        toast.success(`Test push request dispatched to ${sentCount} device(s).`);
+      } else {
+        toast.info(res?.data?.message || 'Test notification request processed.');
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Failed to send test push notification.');
+    } finally {
+      setPushActionBusy(false);
+      await loadPushOverview();
     }
   };
 
@@ -518,6 +659,145 @@ const Settings = () => {
                   />
                   <span className="slider"></span>
                 </label>
+              </div>
+
+              {/* PHONE PUSH NOTIFICATIONS */}
+              <div className="push-settings-box">
+                <div className="push-settings-header">
+                  <div>
+                    <div className="push-settings-title">
+                      <Smartphone size={16} color="#10B981" />
+                      <span>Phone Push Notifications</span>
+                    </div>
+                    <p style={{ fontSize: '12px', color: '#64748B', marginTop: '4px' }}>
+                      Register this browser or installed Android PWA to receive alerts on your device.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="push-status-grid">
+                  <div className="push-status-pill">
+                    <div className="push-status-label">Permission Status</div>
+                    <div
+                      className={`push-status-value ${
+                        pushOverview.permission === 'granted'
+                          ? 'is-active'
+                          : pushOverview.permission === 'denied'
+                            ? 'is-blocked'
+                            : ''
+                      }`}
+                    >
+                      {PUSH_PERMISSION_LABELS[pushOverview.permission] || 'Unknown'}
+                    </div>
+                  </div>
+
+                  <div className="push-status-pill">
+                    <div className="push-status-label">This Device Subscription</div>
+                    <div
+                      className={`push-status-value ${
+                        pushOverview.browserSubscribed ? 'is-active' : ''
+                      }`}
+                    >
+                      {pushStatusLoading
+                        ? 'Checking...'
+                        : pushOverview.browserSubscribed
+                          ? 'Active'
+                          : 'Not Subscribed'}
+                    </div>
+                  </div>
+
+                  <div className="push-status-pill">
+                    <div className="push-status-label">Registered Devices</div>
+                    <div className="push-status-value">
+                      {pushStatusLoading ? '...' : pushOverview.deviceCount}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="push-actions-row">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={handleEnablePhonePush}
+                    disabled={
+                      pushActionBusy ||
+                      !pushOverview.supported ||
+                      pushOverview.permission === 'denied'
+                    }
+                  >
+                    <Bell size={15} />
+                    <span>
+                      {pushActionBusy
+                        ? 'Processing...'
+                        : pushOverview.browserSubscribed
+                          ? 'Sync Phone Notifications'
+                          : 'Enable Phone Notifications'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={handleSendTestPush}
+                    disabled={
+                      pushActionBusy ||
+                      !pushOverview.serverConfigured ||
+                      (!pushOverview.browserSubscribed && !pushOverview.serverSubscribed)
+                    }
+                  >
+                    <Send size={14} />
+                    <span>Send Test Notification</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    onClick={handleDisablePhonePush}
+                    disabled={pushActionBusy || !pushOverview.browserSubscribed}
+                  >
+                    <BellOff size={14} />
+                    <span>Disable Phone Notifications</span>
+                  </button>
+                </div>
+
+                {!pushOverview.supported && (
+                  <div className="push-notice is-warning">{pushOverview.unsupportedReason}</div>
+                )}
+
+                {pushOverview.supported && pushOverview.permission === 'denied' && (
+                  <div className="push-notice is-warning">
+                    Notification permission is blocked for NestWealth. Open your browser site settings to allow notifications, then tap Enable Phone Notifications again.
+                  </div>
+                )}
+
+                {pushOverview.supported &&
+                  pushOverview.permission !== 'denied' &&
+                  !pushOverview.serverConfigured &&
+                  !pushStatusLoading && (
+                    <div className="push-notice">
+                      {pushOverview.statusError ||
+                        'Push delivery is awaiting server VAPID configuration.'}
+                    </div>
+                  )}
+
+                <div className="push-category-group">
+                  {PUSH_CATEGORY_OPTIONS.map((item) => (
+                    <div className="toggle-item" key={item.key}>
+                      <div className="toggle-info">
+                        <h4>{item.title}</h4>
+                        <p>{item.description}</p>
+                      </div>
+                      <label className="switch">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(pushPreferences[item.key])}
+                          onChange={(e) => handleTogglePushCategory(item.key, e.target.checked)}
+                        />
+                        <span className="slider"></span>
+                      </label>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
 

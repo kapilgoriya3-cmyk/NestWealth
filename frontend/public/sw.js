@@ -126,3 +126,195 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+const DEFAULT_PUSH_ICON = '/icons/icon-192.png';
+const DEFAULT_PUSH_BADGE = '/icons/icon-192.png';
+
+const CATEGORY_DEFAULT_ROUTES = {
+  planner: '/planner',
+  savings: '/goals',
+  budget: '/budgets',
+  transactions: '/transactions',
+  system: '/notifications',
+};
+
+const resolveSafeActionUrl = (rawActionUrl, categoryType = 'system') => {
+  const categoryKey = String(categoryType || 'system').trim().toLowerCase();
+  const fallback = CATEGORY_DEFAULT_ROUTES[categoryKey] || '/notifications';
+
+  if (typeof rawActionUrl !== 'string') return fallback;
+  const trimmed = rawActionUrl.trim();
+  if (!trimmed || trimmed.startsWith('//')) return fallback;
+
+  try {
+    const parsed = new URL(trimmed, self.location.origin);
+    if (parsed.origin !== self.location.origin) {
+      return fallback;
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}` || fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const resolveSafeAssetPath = (rawPath, fallback) => {
+  if (typeof rawPath !== 'string') return fallback;
+  const trimmed = rawPath.trim();
+  if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return fallback;
+  }
+  return trimmed;
+};
+
+const parsePushPayload = (pushEvent) => {
+  if (!pushEvent || !pushEvent.data) return {};
+
+  try {
+    const parsed = pushEvent.data.json();
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    try {
+      if (typeof pushEvent.data.text === 'function') {
+        const text = pushEvent.data.text();
+        if (typeof text === 'string' && text.trim()) {
+          return { body: text.trim() };
+        }
+      }
+    } catch {
+      // Ignore unreadable push text
+    }
+    return {};
+  }
+};
+
+self.addEventListener('push', (event) => {
+  const payload = parsePushPayload(event);
+  const category = payload.data?.type || payload.type || 'system';
+  const rawTitle = typeof payload.title === 'string' ? payload.title.trim() : '';
+  const rawBody =
+    typeof payload.body === 'string'
+      ? payload.body.trim()
+      : typeof payload.message === 'string'
+        ? payload.message.trim()
+        : '';
+
+  const title = rawTitle || 'NestWealth';
+  const body = rawBody || 'You have a new update in NestWealth.';
+  const icon = resolveSafeAssetPath(payload.icon, DEFAULT_PUSH_ICON);
+  const badge = resolveSafeAssetPath(payload.badge, DEFAULT_PUSH_BADGE);
+  const tag =
+    typeof payload.tag === 'string' && payload.tag.trim()
+      ? payload.tag.trim()
+      : 'nestwealth-notification';
+  const actionUrl = resolveSafeActionUrl(
+    payload.data?.actionUrl ?? payload.actionUrl,
+    category
+  );
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon,
+      badge,
+      tag,
+      data: {
+        actionUrl,
+        type: String(category || 'system'),
+      },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+
+  const data = event.notification?.data || {};
+  const targetPath = resolveSafeActionUrl(data.actionUrl, data.type);
+  const targetUrl = new URL(targetPath, self.location.origin).href;
+
+  event.waitUntil(
+    (async () => {
+      const windowClients = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+
+      const sameOriginClient =
+        windowClients.find((client) => {
+          try {
+            return new URL(client.url).origin === self.location.origin && client.focused;
+          } catch {
+            return false;
+          }
+        }) ||
+        windowClients.find((client) => {
+          try {
+            return new URL(client.url).origin === self.location.origin;
+          } catch {
+            return false;
+          }
+        });
+
+      if (sameOriginClient) {
+        let activeClient = sameOriginClient;
+        if (sameOriginClient.url !== targetUrl && typeof sameOriginClient.navigate === 'function') {
+          try {
+            const navigated = await sameOriginClient.navigate(targetUrl);
+            if (navigated) activeClient = navigated;
+          } catch {
+            // Focus existing client even if navigation is blocked or unsupported
+          }
+        }
+        if (typeof activeClient.focus === 'function') {
+          return activeClient.focus();
+        }
+        return activeClient;
+      }
+
+      if (typeof self.clients.openWindow === 'function') {
+        return self.clients.openWindow(targetUrl);
+      }
+
+      return null;
+    })()
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const applicationServerKey = event.oldSubscription?.options?.applicationServerKey;
+        if (!applicationServerKey || !self.registration?.pushManager) {
+          return;
+        }
+
+        const refreshedSubscription = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey,
+        });
+
+        const serialized =
+          typeof refreshedSubscription?.toJSON === 'function'
+            ? refreshedSubscription.toJSON()
+            : refreshedSubscription;
+
+        const windowClients = await self.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: true,
+        });
+
+        for (const client of windowClients) {
+          if (typeof client.postMessage === 'function') {
+            client.postMessage({
+              type: 'PUSH_SUBSCRIPTION_CHANGED',
+              subscription: serialized,
+            });
+          }
+        }
+      } catch {
+        // Silent fallback: AuthContext re-syncs granted push subscriptions on next launch
+      }
+    })()
+  );
+});
+

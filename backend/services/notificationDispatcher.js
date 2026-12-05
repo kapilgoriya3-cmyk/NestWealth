@@ -31,6 +31,12 @@ const formatNotificationCurrency = (amount, currency = 'INR') => {
   return `${symbol}${formatted}`;
 };
 
+const truncateNotificationText = (value, maxLength) => {
+  const str = String(value || '').trim();
+  if (str.length <= maxLength) return str;
+  return `${str.slice(0, maxLength - 1)}…`;
+};
+
 const canExecuteModelQuery = (Model, methodName) =>
   mongoose.connection.readyState === 1 || Model[methodName] !== mongoose.Model[methodName];
 
@@ -70,7 +76,14 @@ const dispatchUserNotification = async ({
   preferenceKey,
   preloadedUser = null,
 }) => {
-  if (!userId || !title || !message) {
+  const normalizedTitle = truncateNotificationText(title, 140);
+  const normalizedMessage = truncateNotificationText(message, 500);
+  const normalizedActionUrl =
+    typeof actionUrl === 'string' && actionUrl.trim().startsWith('/') && !actionUrl.trim().startsWith('//')
+      ? actionUrl.trim().slice(0, 300)
+      : '/notifications';
+
+  if (!userId || !normalizedTitle || !normalizedMessage) {
     return {
       created: false,
       deduplicated: false,
@@ -81,10 +94,10 @@ const dispatchUserNotification = async ({
 
   const notificationPayload = {
     userId,
-    title,
-    message,
+    title: normalizedTitle,
+    message: normalizedMessage,
     type,
-    actionUrl,
+    actionUrl: normalizedActionUrl,
     scheduledFor,
     deliveryStatus,
     sourceType,

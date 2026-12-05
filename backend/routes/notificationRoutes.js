@@ -11,8 +11,12 @@ const {
   unsubscribePush,
   getPushStatus,
   sendTestPush,
+  processScheduledReminders,
 } = require('../controllers/notificationController');
 const { protect } = require('../middleware/auth');
+
+// Scheduler endpoint authenticated via x-cron-secret (placed before JWT protect middleware)
+router.post('/process-reminders', processScheduledReminders);
 
 router.use(protect);
 

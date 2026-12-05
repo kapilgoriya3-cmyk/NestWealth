@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   authAPI,
+  notificationsAPI,
   getStoredToken,
   getStoredUser,
   clearStoredAuth,
@@ -9,6 +10,7 @@ import {
   resolveSessionRefreshFailure,
   shouldPersistSessionLocally,
 } from '../utils/authSession';
+import { syncExistingPushSubscription } from '../utils/pushNotifications';
 
 const AuthContext = createContext();
 
@@ -71,6 +73,7 @@ export const AuthProvider = ({ children }) => {
       setOfflineAuthPending(false);
       setLoading(false);
       persistAuth(receivedToken, receivedUser, rememberMe);
+      void syncExistingPushSubscription(notificationsAPI);
     },
     [clearOnlineRetryTimer]
   );
@@ -108,6 +111,7 @@ export const AuthProvider = ({ children }) => {
       setSessionValidated(true);
       setOfflineAuthPending(false);
       syncStoredUser(res.data.user);
+      void syncExistingPushSubscription(notificationsAPI);
       return { status: 'validated' };
     } catch (err) {
       if (epoch !== authEpochRef.current || refreshId !== latestRefreshIdRef.current) {
@@ -175,12 +179,38 @@ export const AuthProvider = ({ children }) => {
       }
     };
 
+    const handleSwMessage = (event) => {
+      const data = event?.data;
+      if (
+        data?.type === 'PUSH_SUBSCRIPTION_CHANGED' &&
+        data.subscription?.endpoint &&
+        data.subscription?.keys &&
+        getStoredToken()
+      ) {
+        notificationsAPI
+          .subscribePush({
+            endpoint: data.subscription.endpoint,
+            keys: data.subscription.keys,
+            userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+          })
+          .catch(() => {});
+      }
+    };
+
     window.addEventListener('nestwealth:unauthorized', handleUnauthorized);
     window.addEventListener('online', handleOnline);
+    const swContainer = typeof navigator !== 'undefined' ? navigator.serviceWorker : null;
+    if (swContainer && typeof swContainer.addEventListener === 'function') {
+      swContainer.addEventListener('message', handleSwMessage);
+    }
+
     return () => {
       clearOnlineRetryTimer();
       window.removeEventListener('nestwealth:unauthorized', handleUnauthorized);
       window.removeEventListener('online', handleOnline);
+      if (swContainer && typeof swContainer.removeEventListener === 'function') {
+        swContainer.removeEventListener('message', handleSwMessage);
+      }
     };
   }, [refreshUser, clearOnlineRetryTimer]);
 

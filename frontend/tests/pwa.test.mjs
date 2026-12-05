@@ -297,3 +297,235 @@ test('Session persistence defaults to localStorage on normal login and standalon
   assert.equal(api.getStoredUser(), null);
 });
 
+test('Service Worker handles push payloads and notificationclick deep links securely', async () => {
+  const swSource = fs.readFileSync(path.join(publicDir, 'sw.js'), 'utf8');
+  const listeners = {};
+  const shownNotifications = [];
+  let matchedClients = [];
+  const openedWindows = [];
+
+  const mockGlobal = {
+    location: { origin: 'https://nestwealth.app' },
+    URL,
+    Response: class MockResponse {
+      constructor(body, init = {}) {
+        this.body = body;
+        this.status = init.status || 200;
+      }
+      clone() {
+        return this;
+      }
+    },
+    caches: {
+      open: async () => ({ addAll: async () => {}, put: async () => {}, match: async () => undefined }),
+      keys: async () => [],
+      delete: async () => true,
+      match: async () => undefined,
+    },
+    registration: {
+      showNotification: async (title, options) => {
+        shownNotifications.push({ title, options });
+      },
+    },
+    skipWaiting: async () => {},
+    clients: {
+      claim: async () => {},
+      matchAll: async () => matchedClients,
+      openWindow: async (url) => {
+        openedWindows.push(url);
+        return { url };
+      },
+    },
+    fetch: async () => {
+      throw new Error('offline');
+    },
+    addEventListener: (name, fn) => {
+      listeners[name] = fn;
+    },
+  };
+  mockGlobal.self = mockGlobal;
+
+  vm.runInNewContext(swSource, mockGlobal);
+
+  // 1. Valid JSON push event preserves fields & deep link
+  let pushWait;
+  listeners.push({
+    data: {
+      json: () => ({
+        title: 'Task Reminder: Pay Rent',
+        body: 'Due today at 09:00',
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        tag: 'planner-1',
+        data: { actionUrl: '/planner?tab=tasks', type: 'planner' },
+      }),
+    },
+    waitUntil: (p) => {
+      pushWait = p;
+    },
+  });
+  await pushWait;
+  assert.equal(shownNotifications.length, 1);
+  assert.equal(shownNotifications[0].title, 'Task Reminder: Pay Rent');
+  assert.equal(shownNotifications[0].options.body, 'Due today at 09:00');
+  assert.equal(shownNotifications[0].options.icon, '/icons/icon-192.png');
+  assert.equal(shownNotifications[0].options.badge, '/icons/icon-192.png');
+  assert.equal(shownNotifications[0].options.tag, 'planner-1');
+  assert.equal(shownNotifications[0].options.data.actionUrl, '/planner?tab=tasks');
+
+  // 2. Malformed JSON push falls back gracefully without crashing
+  listeners.push({
+    data: {
+      json: () => {
+        throw new SyntaxError('Unexpected token');
+      },
+      text: () => 'Plain fallback alert',
+    },
+    waitUntil: (p) => {
+      pushWait = p;
+    },
+  });
+  await pushWait;
+  assert.equal(shownNotifications[1].title, 'NestWealth');
+  assert.equal(shownNotifications[1].options.body, 'Plain fallback alert');
+  assert.equal(shownNotifications[1].options.icon, '/icons/icon-192.png');
+  assert.equal(shownNotifications[1].options.badge, '/icons/icon-192.png');
+
+  // 3. Missing payload fields use defaults & category fallback routes
+  for (const [category, expectedRoute] of [
+    ['planner', '/planner'],
+    ['savings', '/goals'],
+    ['budget', '/budgets'],
+    ['transactions', '/transactions'],
+  ]) {
+    listeners.push({
+      data: {
+        json: () => ({ data: { type: category } }),
+      },
+      waitUntil: (p) => {
+        pushWait = p;
+      },
+    });
+    await pushWait;
+    const latest = shownNotifications[shownNotifications.length - 1];
+    assert.equal(latest.title, 'NestWealth');
+    assert.equal(latest.options.body, 'You have a new update in NestWealth.');
+    assert.equal(latest.options.data.actionUrl, expectedRoute);
+  }
+
+  // 4. External URLs in push payload are rejected in favor of safe same-origin route
+  listeners.push({
+    data: {
+      json: () => ({
+        title: 'Malicious Link Test',
+        body: 'External URL should be ignored',
+        data: { actionUrl: 'https://evil.example.com/steal', type: 'budget' },
+      }),
+    },
+    waitUntil: (p) => {
+      pushWait = p;
+    },
+  });
+  await pushWait;
+  assert.equal(shownNotifications[shownNotifications.length - 1].options.data.actionUrl, '/budgets');
+
+  // 5. Notification click closes notification, focuses & navigates existing same-origin client
+  let closed = false;
+  let navigatedTo = null;
+  let focused = false;
+  matchedClients = [
+    {
+      url: 'https://nestwealth.app/',
+      focused: false,
+      navigate: async (url) => {
+        navigatedTo = url;
+        return {
+          url,
+          focus: async () => {
+            focused = true;
+          },
+        };
+      },
+      focus: async () => {
+        focused = true;
+      },
+    },
+  ];
+
+  let clickWait;
+  listeners.notificationclick({
+    notification: {
+      data: { actionUrl: '/goals?highlight=1', type: 'savings' },
+      close: () => {
+        closed = true;
+      },
+    },
+    waitUntil: (p) => {
+      clickWait = p;
+    },
+  });
+  await clickWait;
+  assert.equal(closed, true);
+  assert.equal(navigatedTo, 'https://nestwealth.app/goals?highlight=1');
+  assert.equal(focused, true);
+  assert.equal(openedWindows.length, 0);
+
+  // 6. Notification click opens new window when no window client exists, rejecting external URLs
+  matchedClients = [];
+  listeners.notificationclick({
+    notification: {
+      data: { actionUrl: '//evil.example.com/phish', type: 'transactions' },
+      close: () => {},
+    },
+    waitUntil: (p) => {
+      clickWait = p;
+    },
+  });
+  await clickWait;
+  assert.deepEqual(openedWindows, ['https://nestwealth.app/transactions']);
+
+  // 7. pushsubscriptionchange re-subscribes and notifies open clients
+  const postedMessages = [];
+  let resubscribeKey = null;
+  mockGlobal.registration.pushManager = {
+    subscribe: async ({ applicationServerKey }) => {
+      resubscribeKey = applicationServerKey;
+      return {
+        toJSON: () => ({
+          endpoint: 'https://fcm.googleapis.com/fcm/send/rotated-1',
+          keys: { p256dh: 'R'.repeat(40), auth: 'A'.repeat(16) },
+        }),
+      };
+    },
+  };
+  matchedClients = [
+    {
+      url: 'https://nestwealth.app/',
+      postMessage: (msg) => postedMessages.push(msg),
+    },
+  ];
+
+  let subChangeWait;
+  listeners.pushsubscriptionchange({
+    oldSubscription: { options: { applicationServerKey: new Uint8Array([9, 8, 7]) } },
+    waitUntil: (p) => {
+      subChangeWait = p;
+    },
+  });
+  await subChangeWait;
+  assert.deepEqual(Array.from(resubscribeKey), [9, 8, 7]);
+  assert.equal(postedMessages.length, 1);
+  assert.equal(postedMessages[0].type, 'PUSH_SUBSCRIPTION_CHANGED');
+  assert.equal(
+    postedMessages[0].subscription.endpoint,
+    'https://fcm.googleapis.com/fcm/send/rotated-1'
+  );
+
+  // 8. registerSW handles document.readyState === 'complete' cleanly
+  const registerSwSource = fs.readFileSync(
+    path.join(frontendDir, 'src', 'utils', 'registerSW.js'),
+    'utf8'
+  );
+  assert.match(registerSwSource, /document\.readyState === 'complete'/);
+});
+

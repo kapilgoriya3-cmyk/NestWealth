@@ -11,13 +11,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Target,
-  Bell,
 } from 'lucide-react';
 import Modal from '../Common/Modal';
 import ConfirmModal from '../Common/ConfirmModal';
 import { EmptyState, LoadingSpinner } from '../Common/EmptyState';
 import { useToast } from '../Common/Toast';
-import { plannerAPI } from '../../services/api';
+import { plannerAPI, notificationsAPI } from '../../services/api';
+import { syncExistingPushSubscription } from '../../utils/pushNotifications';
+import PlannerReminderBox from './PlannerReminderBox';
 import {
   PLANNER_CATEGORIES,
   PLANNER_PRIORITIES,
@@ -162,6 +163,9 @@ const DailyTasksTab = ({ goals = [], selectedDate, onDateChange, onDataChanged }
       } else {
         const res = await plannerAPI.createTask(payload);
         toast.success(res.data?.message || 'Task added.');
+      }
+      if (payload.reminderEnabled) {
+        void syncExistingPushSubscription(notificationsAPI);
       }
       setModalOpen(false);
       await fetchTasks();
@@ -672,41 +676,20 @@ const DailyTasksTab = ({ goals = [], selectedDate, onDateChange, onDataChanged }
             </div>
           </div>
 
-          <div className="planner-reminder-box">
-            <label className="planner-reminder-toggle">
-              <input
-                type="checkbox"
-                checked={formData.reminderEnabled}
-                onChange={(e) =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    reminderEnabled: e.target.checked,
-                    reminderTime: prev.reminderTime || prev.startTime || '09:00',
-                  }))
-                }
-              />
-              <Bell size={14} color="#10B981" />
-              <span>Enable in-app reminder notification</span>
-            </label>
-
-            {formData.reminderEnabled && (
-              <div className="responsive-grid-2" style={{ marginTop: '10px', alignItems: 'end' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label>Reminder Time ({formData.date})</label>
-                  <input
-                    type="time"
-                    className="form-input"
-                    value={formData.reminderTime}
-                    onChange={(e) => setFormData({ ...formData, reminderTime: e.target.value })}
-                    required
-                  />
-                </div>
-                <div style={{ fontSize: '11px', color: '#64748B', paddingBottom: '6px' }}>
-                  Timezone: <strong>{getBrowserTimeZone()}</strong>
-                </div>
-              </div>
-            )}
-          </div>
+          <PlannerReminderBox
+            enabled={formData.reminderEnabled}
+            label="Enable reminder notification (In-App & Phone Push)"
+            date={formData.date}
+            time={formData.reminderTime}
+            onToggle={(checked) =>
+              setFormData((prev) => ({
+                ...prev,
+                reminderEnabled: checked,
+                reminderTime: prev.reminderTime || prev.startTime || '09:00',
+              }))
+            }
+            onTimeChange={(val) => setFormData((prev) => ({ ...prev, reminderTime: val }))}
+          />
 
           <div className="modal-actions">
             <button
